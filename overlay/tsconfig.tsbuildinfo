@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/adminpanel.tsx","./src/components/cyclestatusbar.tsx","./src/components/giftfeed.tsx","./src/components/leaderboardhud.tsx","./src/components/timefreezetakeover.tsx","./src/hooks/useaudiomanager.ts","./src/hooks/usemiddlewaresocket.ts"],"version":"5.9.3"}
