@@ -12,11 +12,31 @@ import { buildSafeTtsText, synthesizeTts } from "./ttsManager.js";
 
 type BroadcastFn = (message: OverlayWsMessage) => void;
 
+export interface QueueManagerOptions {
+  maxRobloxQueueSize?: number;
+  actionTtlMs?: number;
+  maxPollBatch?: number;
+  maxVipOverlayQueueSize?: number;
+  vipTtlMs?: number;
+}
+
+const DEFAULT_MAX_ROBLOX_QUEUE_SIZE = 100;
+const DEFAULT_ACTION_TTL_MS = 30_000;
+const DEFAULT_MAX_POLL_BATCH = 20;
+const DEFAULT_MAX_VIP_OVERLAY_QUEUE_SIZE = 15;
+const DEFAULT_VIP_TTL_MS = 60_000;
+
 export class QueueManager {
   private robloxQueue: RobloxAction[] = [];
   private waitingPollers: Array<(actions: RobloxAction[]) => void> = [];
   private vipOverlayQueue: OverlayGiftPayload[] = [];
   private vipRunning = false;
+
+  private readonly maxRobloxQueueSize: number;
+  private readonly actionTtlMs: number;
+  private readonly maxPollBatch: number;
+  private readonly maxVipOverlayQueueSize: number;
+  private readonly vipTtlMs: number;
 
   public gameState: GameStateSnapshot = {
     cycle: 1,
@@ -38,16 +58,83 @@ export class QueueManager {
 
   constructor(
     private readonly leaderboard: LeaderboardService,
-    private readonly broadcast: BroadcastFn
-  ) {}
+    private readonly broadcast: BroadcastFn,
+    options: QueueManagerOptions = {}
+  ) {
+    this.maxRobloxQueueSize = Math.max(
+      1,
+      options.maxRobloxQueueSize ?? DEFAULT_MAX_ROBLOX_QUEUE_SIZE
+    );
+    this.actionTtlMs = Math.max(10, options.actionTtlMs ?? DEFAULT_ACTION_TTL_MS);
+    this.maxPollBatch = Math.max(1, options.maxPollBatch ?? DEFAULT_MAX_POLL_BATCH);
+    this.maxVipOverlayQueueSize = Math.max(
+      1,
+      options.maxVipOverlayQueueSize ?? DEFAULT_MAX_VIP_OVERLAY_QUEUE_SIZE
+    );
+    this.vipTtlMs = Math.max(10, options.vipTtlMs ?? DEFAULT_VIP_TTL_MS);
+  }
+
+  private safeBroadcast(message: OverlayWsMessage): void {
+    try {
+      this.broadcast(message);
+    } catch {
+      // Never allow WS broadcast errors to crash gift/game-state pipelines
+    }
+  }
+
+  private evictExpiredRobloxActions(now = Date.now()): void {
+    if (this.robloxQueue.length === 0) return;
+    this.robloxQueue = this.robloxQueue.filter(
+      (item) => now - item.createdAt <= this.actionTtlMs
+    );
+  }
+
+  private evictExpiredVipItems(now = Date.now()): void {
+    if (this.vipOverlayQueue.length === 0) return;
+    this.vipOverlayQueue = this.vipOverlayQueue.filter(
+      (item) => now - item.timestamp <= this.vipTtlMs
+    );
+  }
 
   getQueueDepth(): number {
+    this.evictExpiredRobloxActions();
     return this.robloxQueue.length;
   }
 
+  getVipQueueDepth(): number {
+    this.evictExpiredVipItems();
+    return this.vipOverlayQueue.length;
+  }
+
   enqueueRobloxAction(action: RobloxAction): void {
+    this.evictExpiredRobloxActions();
+
+    if (this.robloxQueue.length >= this.maxRobloxQueueSize) {
+      const oldestLowIdx = this.robloxQueue.findIndex((item) => item.priority < 10);
+
+      if (action.priority >= 10) {
+        if (oldestLowIdx !== -1) {
+          this.robloxQueue.splice(oldestLowIdx, 1);
+        } else {
+          const evictIdx = this.robloxQueue.findIndex(
+            (item) => item.action !== "force_cycle"
+          );
+          this.robloxQueue.splice(evictIdx !== -1 ? evictIdx : 0, 1);
+        }
+      } else {
+        if (oldestLowIdx !== -1) {
+          this.robloxQueue.splice(oldestLowIdx, 1);
+        } else {
+          // Queue is saturated with VIP/admin actions; drop incoming cheap action
+          return;
+        }
+      }
+    }
+
     if (action.priority >= 10) {
-      const firstLowPriorityIndex = this.robloxQueue.findIndex((item) => item.priority < 10);
+      const firstLowPriorityIndex = this.robloxQueue.findIndex(
+        (item) => item.priority < 10
+      );
       if (firstLowPriorityIndex === -1) {
         this.robloxQueue.push(action);
       } else {
@@ -61,17 +148,18 @@ export class QueueManager {
   }
 
   private flushWaitingPollers(): void {
-    if (this.robloxQueue.length === 0 || this.waitingPollers.length === 0) {
-      return;
+    while (this.robloxQueue.length > 0 && this.waitingPollers.length > 0) {
+      const actions = this.robloxQueue.splice(0, this.maxPollBatch);
+      const poller = this.waitingPollers.shift();
+      poller?.(actions);
     }
-    const actions = this.robloxQueue.splice(0, this.robloxQueue.length);
-    const poller = this.waitingPollers.shift();
-    poller?.(actions);
   }
 
   async drainRobloxActions(timeoutMs = 0): Promise<RobloxAction[]> {
+    this.evictExpiredRobloxActions();
+
     if (this.robloxQueue.length > 0) {
-      return this.robloxQueue.splice(0, this.robloxQueue.length);
+      return this.robloxQueue.splice(0, this.maxPollBatch);
     }
 
     const boundedTimeout = Math.min(5000, Math.max(0, timeoutMs));
@@ -138,12 +226,10 @@ export class QueueManager {
       count,
       event.avatarUrl
     );
-    this.broadcast({ type: "leaderboard_update", payload: updatedLeaderboard });
+    this.safeBroadcast({ type: "leaderboard_update", payload: updatedLeaderboard });
 
-    // Generate TTS for expensive gifts (or optionally cheap gifts when requested)
-    const ttsAudioBase64 =
-      gift.tier === "expensive" ? await synthesizeTts(ttsText) : null;
-
+    // Defer TTS synthesis to drainVipOverlay() so arrival order is preserved and
+    // queued items do not retain Base64 MP3 buffers in RAM.
     const overlayPayload: OverlayGiftPayload = {
       id: action.id,
       user: safeUsername,
@@ -163,13 +249,13 @@ export class QueueManager {
       memeKey: gift.memeKey,
       epic: gift.epic,
       ttsText: gift.tier === "expensive" ? ttsText : undefined,
-      ttsAudioBase64,
+      ttsAudioBase64: null,
       duckTts: true,
       timestamp: Date.now(),
     };
 
     if (gift.tier === "cheap") {
-      this.broadcast({ type: "gift_cheap", payload: overlayPayload });
+      this.safeBroadcast({ type: "gift_cheap", payload: overlayPayload });
     } else {
       this.enqueueVipOverlay(overlayPayload);
     }
@@ -178,9 +264,18 @@ export class QueueManager {
   }
 
   private enqueueVipOverlay(payload: OverlayGiftPayload): void {
+    this.evictExpiredVipItems();
+
+    if (this.vipOverlayQueue.length >= this.maxVipOverlayQueueSize) {
+      const nonEpicIdx = this.vipOverlayQueue.findIndex((item) => !item.epic);
+      this.vipOverlayQueue.splice(nonEpicIdx !== -1 ? nonEpicIdx : 0, 1);
+    }
+
     this.vipOverlayQueue.push(payload);
     if (!this.vipRunning) {
-      void this.drainVipOverlay();
+      this.drainVipOverlay().catch(() => {
+        this.vipRunning = false;
+      });
     }
   }
 
@@ -190,12 +285,40 @@ export class QueueManager {
       while (this.vipOverlayQueue.length > 0) {
         const next = this.vipOverlayQueue.shift();
         if (!next) continue;
-        this.broadcast({ type: "gift_expensive", payload: next });
-        const holdMs = Math.max(2200, next.timeFreezeMs + 400);
-        await new Promise((resolve) => setTimeout(resolve, holdMs));
+
+        if (Date.now() - next.timestamp > this.vipTtlMs) {
+          continue;
+        }
+
+        try {
+          let ttsAudioBase64: string | null = null;
+          if (next.ttsText) {
+            try {
+              ttsAudioBase64 = await synthesizeTts(next.ttsText);
+            } catch {
+              ttsAudioBase64 = null;
+            }
+          }
+
+          this.safeBroadcast({
+            type: "gift_expensive",
+            payload: { ...next, ttsAudioBase64 },
+          });
+          ttsAudioBase64 = null;
+
+          const holdMs = Math.max(2200, next.timeFreezeMs + 400);
+          await new Promise((resolve) => setTimeout(resolve, holdMs));
+        } catch {
+          // Isolate per-item errors so VIP worker continues processing subsequent items
+        }
       }
     } finally {
       this.vipRunning = false;
+      if (this.vipOverlayQueue.length > 0) {
+        this.drainVipOverlay().catch(() => {
+          this.vipRunning = false;
+        });
+      }
     }
   }
 
@@ -206,10 +329,10 @@ export class QueueManager {
       ...patch,
       updatedAt: Date.now(),
     };
-    this.broadcast({ type: "game_state", payload: this.gameState });
+    this.safeBroadcast({ type: "game_state", payload: this.gameState });
 
     if (this.gameState.winner !== "none" && this.gameState.winner !== prevWinner) {
-      this.broadcast({
+      this.safeBroadcast({
         type: "cycle_event",
         payload: {
           event: this.gameState.winner === "chat" ? "chat_victory" : "ia_victory",

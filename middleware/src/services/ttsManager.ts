@@ -29,6 +29,7 @@ const PROFANITY_LIST = [
 
 const MAX_USERNAME_LEN = 15;
 const TTS_TIMEOUT_MS = 3000;
+const MAX_TTS_PENDING_QUEUE = 15;
 
 /**
  * Strips spam characters and caps usernames at 15 characters (PLAN.md §3).
@@ -74,74 +75,205 @@ export function buildSafeTtsText(template: string, rawUsername: string): {
 
 interface EdgeTtsStreamChunk {
   on?: (event: string, cb: (...args: unknown[]) => void) => void;
+  removeAllListeners?: () => void;
+  destroy?: () => void;
+}
+
+interface EdgeTtsInstance {
+  setMetadata: (voice: string, format: unknown) => Promise<void>;
+  toStream: (input: string) => { audioStream: EdgeTtsStreamChunk } | EdgeTtsStreamChunk;
+  close?: () => void;
+}
+
+interface EdgeTtsModule {
+  MsEdgeTTS?: new () => EdgeTtsInstance;
+  OUTPUT_FORMAT?: Record<string, string>;
+}
+
+interface PendingTtsJob {
+  text: string;
+  resolve: (audioBase64: string | null) => void;
+}
+
+let cachedEdgeTtsMod: EdgeTtsModule | null | undefined;
+const ttsPendingQueue: PendingTtsJob[] = [];
+let ttsWorkerRunning = false;
+
+export function getTtsQueueDepth(): number {
+  return ttsPendingQueue.length;
+}
+
+async function loadEdgeTtsModule(): Promise<EdgeTtsModule | null> {
+  if (cachedEdgeTtsMod !== undefined) {
+    return cachedEdgeTtsMod;
+  }
+  try {
+    const mod = (await import("msedge-tts")) as EdgeTtsModule;
+    if (!mod.MsEdgeTTS || !mod.OUTPUT_FORMAT) {
+      cachedEdgeTtsMod = null;
+      return null;
+    }
+    cachedEdgeTtsMod = mod;
+    return mod;
+  } catch {
+    cachedEdgeTtsMod = null;
+    return null;
+  }
+}
+
+async function runSingleSynthesis(text: string): Promise<string | null> {
+  const mod = await loadEdgeTtsModule();
+  if (!mod?.MsEdgeTTS || !mod.OUTPUT_FORMAT) {
+    return null;
+  }
+
+  const voice = process.env.TTS_VOICE || "pt-BR-AntonioNeural";
+  const format =
+    mod.OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3 ??
+    "audio-24khz-48kbitrate-mono-mp3";
+
+  const audioBuffer = await new Promise<Buffer | null>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let ttsInstance: EdgeTtsInstance | null = null;
+    let readable: EdgeTtsStreamChunk | null = null;
+
+    const finish = (result: Buffer | null) => {
+      if (settled) return;
+      settled = true;
+
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+
+      if (readable) {
+        try {
+          readable.removeAllListeners?.();
+          readable.destroy?.();
+        } catch {
+          // Ignore stream cleanup error
+        }
+        readable = null;
+      }
+
+      if (ttsInstance) {
+        try {
+          ttsInstance.close?.();
+        } catch {
+          // Ignore client cleanup error
+        }
+        ttsInstance = null;
+      }
+
+      resolve(result);
+    };
+
+    timer = setTimeout(() => finish(null), TTS_TIMEOUT_MS);
+
+    void (async () => {
+      try {
+        const tts = new mod.MsEdgeTTS!();
+        ttsInstance = tts;
+
+        await tts.setMetadata(voice, format);
+        if (settled) {
+          finish(null);
+          return;
+        }
+
+        const streamOutput = tts.toStream(text);
+        const stream =
+          streamOutput && "audioStream" in streamOutput && streamOutput.audioStream
+            ? streamOutput.audioStream
+            : (streamOutput as EdgeTtsStreamChunk);
+
+        if (settled || !stream || typeof stream.on !== "function") {
+          finish(null);
+          return;
+        }
+
+        readable = stream;
+        const chunks: Buffer[] = [];
+
+        stream.on("data", (chunk: unknown) => {
+          if (settled) return;
+          if (Buffer.isBuffer(chunk)) {
+            chunks.push(chunk);
+          } else if (chunk instanceof Uint8Array) {
+            chunks.push(Buffer.from(chunk));
+          }
+        });
+
+        stream.on("end", () => {
+          finish(chunks.length > 0 ? Buffer.concat(chunks) : null);
+        });
+
+        stream.on("error", () => {
+          finish(null);
+        });
+
+        stream.on("close", () => {
+          finish(chunks.length > 0 ? Buffer.concat(chunks) : null);
+        });
+      } catch {
+        finish(null);
+      }
+    })();
+  });
+
+  if (!audioBuffer || audioBuffer.length === 0) {
+    return null;
+  }
+
+  return `data:audio/mpeg;base64,${audioBuffer.toString("base64")}`;
+}
+
+async function runTtsWorker(): Promise<void> {
+  if (ttsWorkerRunning) return;
+  ttsWorkerRunning = true;
+
+  try {
+    while (ttsPendingQueue.length > 0) {
+      const job = ttsPendingQueue.shift();
+      if (!job) continue;
+
+      try {
+        const audioBase64 = await runSingleSynthesis(job.text);
+        job.resolve(audioBase64);
+      } catch {
+        job.resolve(null);
+      }
+    }
+  } finally {
+    ttsWorkerRunning = false;
+    if (ttsPendingQueue.length > 0) {
+      void runTtsWorker();
+    }
+  }
 }
 
 /**
- * Generates MP3 audio via Edge TTS with a strict timeout; returns null on failure
- * so the OBS overlay seamlessly falls back to browser Web Speech API.
+ * Generates MP3 audio via Edge TTS through a strict concurrency-1 queue with
+ * bounded backlog and deterministic resource cleanup on timeout/error.
  */
 export async function synthesizeTts(text: string): Promise<string | null> {
   if (process.env.TTS_ENABLED === "false") {
     return null;
   }
 
-  const voice = process.env.TTS_VOICE || "pt-BR-AntonioNeural";
-
-  try {
-    const mod = (await import("msedge-tts")) as {
-      MsEdgeTTS?: new () => {
-        setMetadata: (voice: string, format: unknown) => Promise<void>;
-        toStream: (input: string) => { audioStream: EdgeTtsStreamChunk } | EdgeTtsStreamChunk;
-      };
-      OUTPUT_FORMAT?: Record<string, string>;
-    };
-
-    if (!mod.MsEdgeTTS || !mod.OUTPUT_FORMAT) {
-      return null;
-    }
-
-    const tts = new mod.MsEdgeTTS();
-    const format =
-      mod.OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3 ??
-      "audio-24khz-48kbitrate-mono-mp3";
-
-    const audioBuffer = await Promise.race<Buffer | null>([
-      (async () => {
-        await tts.setMetadata(voice, format);
-        const streamOutput = tts.toStream(text);
-        const readable =
-          "audioStream" in streamOutput && streamOutput.audioStream
-            ? streamOutput.audioStream
-            : (streamOutput as EdgeTtsStreamChunk);
-
-        return await new Promise<Buffer | null>((resolve) => {
-          const chunks: Buffer[] = [];
-          if (!readable || typeof readable.on !== "function") {
-            resolve(null);
-            return;
-          }
-          readable.on("data", (chunk: unknown) => {
-            if (Buffer.isBuffer(chunk)) {
-              chunks.push(chunk);
-            } else if (chunk instanceof Uint8Array) {
-              chunks.push(Buffer.from(chunk));
-            }
-          });
-          readable.on("end", () => {
-            resolve(chunks.length > 0 ? Buffer.concat(chunks) : null);
-          });
-          readable.on("error", () => resolve(null));
-        });
-      })(),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), TTS_TIMEOUT_MS)),
-    ]);
-
-    if (!audioBuffer || audioBuffer.length === 0) {
-      return null;
-    }
-
-    return `data:audio/mpeg;base64,${audioBuffer.toString("base64")}`;
-  } catch {
+  const trimmed = text.trim();
+  if (!trimmed) {
     return null;
   }
+
+  return await new Promise<string | null>((resolve) => {
+    if (ttsPendingQueue.length >= MAX_TTS_PENDING_QUEUE) {
+      const dropped = ttsPendingQueue.shift();
+      dropped?.resolve(null);
+    }
+
+    ttsPendingQueue.push({ text: trimmed, resolve });
+    void runTtsWorker();
+  });
 }
