@@ -1,0 +1,16 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+middleware/dist/
+overlay/dist/
+
+# Environment & logs
+.env
+.env.local
+*.log
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.rbxlx.lock

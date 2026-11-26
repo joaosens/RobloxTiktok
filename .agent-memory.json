@@ -1,0 +1,17 @@
+{
+  "stack": "Luau (Roblox Studio) + TypeScript/Node.js (Middleware) + React/TS/Tailwind/Vite (OBS Overlay)",
+  "keyFiles": {
+    "PLAN.md": "Dossiê de produto, ciclos de jogo, retenção e arquitetura 3 camadas",
+    ".agents/skills/brainrot-auto-live/SKILL.md": "Skill operacional do projeto Brainrot Auto-Live",
+    "assets/README.md": "Cofre de áudios, memes e modelos servidos em /assets",
+    "middleware/src/index.ts": "Servidor HTTP + WebSocket do Middleware",
+    "overlay/src/App.tsx": "Overlay transparente do OBS e Console /admin",
+    "roblox/ServerScriptService/GameLoopManager.server.luau": "Orquestrador principal dos Ciclos 1 e 2 no Roblox"
+  },
+  "decisions": [
+    "Arquitetura desacoplada em 3 camadas: Roblox renderiza apenas 3D e faz polling HTTP a cada 1s; áudio TTS/memes e leaderboard rodam no React Overlay do OBS",
+    "Fila ponderada: presentes baratos disparam instantaneamente; presentes caros acionam Time Freeze de 2s e fila VIP serializada",
+    "Nomes no TTS sanitizados para no máximo 15 caracteres com filtro de palavrões e audio ducking automático"
+  ],
+  "updatedAt": "2026-11-26T16:43:00-03:00"
+}

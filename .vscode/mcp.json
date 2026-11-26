@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "token-diet": {
+      "command": "node",
+      "args": [
+        "C:\\Sens\\Projects\\MassaProjects\\token-diet-mcp\\dist\\index.js"
+      ]
+    }
+  }
+}
