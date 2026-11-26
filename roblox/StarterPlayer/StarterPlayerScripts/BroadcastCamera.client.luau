@@ -1,13 +1,124 @@
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
-local camera = Workspace.CurrentCamera
+local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
 local remotes = ReplicatedStorage:WaitForChild("BrainrotRemotes")
 local broadcastEvent = remotes:WaitForChild("BroadcastEvent") :: RemoteEvent
 
 local shakeIntensity = 0
 local zoomBonus = 0
+local countdownZoomBonus = 0
+local cameraInitialized = false
+
+local SPIRAL_ZONE_MAX_RADIUS = 480
+
+-- High-impact 12s Summit Countdown HUD (9:16 TikTok OBS friendly)
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+local existingHud = playerGui:FindFirstChild("BrainrotCountdownHud")
+if existingHud then
+	existingHud:Destroy()
+end
+
+local countdownGui = Instance.new("ScreenGui")
+countdownGui.Name = "BrainrotCountdownHud"
+countdownGui.ResetOnSpawn = false
+countdownGui.IgnoreGuiInset = true
+countdownGui.DisplayOrder = 50
+countdownGui.Parent = playerGui
+
+local panel = Instance.new("Frame")
+panel.Name = "CountdownPanel"
+panel.AnchorPoint = Vector2.new(0.5, 0)
+panel.Position = UDim2.new(0.5, 0, 0.08, 0)
+panel.Size = UDim2.new(0.86, 0, 0, 128)
+panel.BackgroundColor3 = Color3.fromRGB(16, 18, 30)
+panel.BackgroundTransparency = 0.14
+panel.BorderSizePixel = 0
+panel.Visible = false
+panel.Parent = countdownGui
+
+local sizeConstraint = Instance.new("UISizeConstraint")
+sizeConstraint.MaxSize = Vector2.new(480, 138)
+sizeConstraint.MinSize = Vector2.new(260, 108)
+sizeConstraint.Parent = panel
+
+local panelScale = Instance.new("UIScale")
+panelScale.Scale = 1
+panelScale.Parent = panel
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 18)
+panelCorner.Parent = panel
+
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Thickness = 4
+panelStroke.Color = Color3.fromRGB(255, 200, 45)
+panelStroke.Parent = panel
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Name = "TitleLabel"
+titleLabel.Size = UDim2.new(1, -24, 0.56, 0)
+titleLabel.Position = UDim2.new(0, 12, 0, 8)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Font = Enum.Font.GothamBlack
+titleLabel.TextScaled = true
+titleLabel.TextColor3 = Color3.fromRGB(255, 245, 210)
+titleLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+titleLabel.TextStrokeTransparency = 0.35
+titleLabel.Text = "⏳ SEGURA A VITÓRIA! 12s"
+titleLabel.Parent = panel
+
+local subLabel = Instance.new("TextLabel")
+subLabel.Name = "SubLabel"
+subLabel.Size = UDim2.new(1, -24, 0.25, 0)
+subLabel.Position = UDim2.new(0, 12, 0.58, 0)
+subLabel.BackgroundTransparency = 1
+subLabel.Font = Enum.Font.GothamBold
+subLabel.TextScaled = true
+subLabel.TextColor3 = Color3.fromRGB(255, 110, 130)
+subLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+subLabel.TextStrokeTransparency = 0.5
+subLabel.Text = "CHAT: MANDE SABOTAGEM AGORA!"
+subLabel.Parent = panel
+
+local progressBg = Instance.new("Frame")
+progressBg.Name = "ProgressBg"
+progressBg.Size = UDim2.new(1, -28, 0, 10)
+progressBg.Position = UDim2.new(0, 14, 1, -18)
+progressBg.BackgroundColor3 = Color3.fromRGB(40, 44, 64)
+progressBg.BorderSizePixel = 0
+progressBg.Parent = panel
+
+local progressBgCorner = Instance.new("UICorner")
+progressBgCorner.CornerRadius = UDim.new(1, 0)
+progressBgCorner.Parent = progressBg
+
+local progressFill = Instance.new("Frame")
+progressFill.Name = "ProgressFill"
+progressFill.Size = UDim2.fromScale(1, 1)
+progressFill.BackgroundColor3 = Color3.fromRGB(255, 200, 45)
+progressFill.BorderSizePixel = 0
+progressFill.Parent = progressBg
+
+local progressFillCorner = Instance.new("UICorner")
+progressFillCorner.CornerRadius = UDim.new(1, 0)
+progressFillCorner.Parent = progressFill
+
+local hudStateToken = 0
+
+local function pulseHud(peakScale: number)
+	panelScale.Scale = peakScale
+	TweenService:Create(
+		panelScale,
+		TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{ Scale = 1 }
+	):Play()
+end
 
 broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string]: any }?)
 	if eventName == "CameraShake" and data then
@@ -18,10 +129,79 @@ broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string
 		task.delay(dur, function()
 			zoomBonus = 0
 		end)
+	elseif eventName == "CountdownUpdate" and data then
+		hudStateToken += 1
+		if data.active == true then
+			local remaining = math.max(0, math.floor(tonumber(data.remaining) or GameConfig.FINISH_COUNTDOWN_SECONDS))
+			local total = math.max(1, tonumber(data.total) or GameConfig.FINISH_COUNTDOWN_SECONDS)
+			local ratio = math.clamp(remaining / total, 0, 1)
+			local isUrgent = remaining <= 5
+
+			countdownZoomBonus = 5
+			panel.Visible = true
+			panel.BackgroundColor3 = if isUrgent then Color3.fromRGB(48, 14, 24) else Color3.fromRGB(16, 18, 32)
+			panelStroke.Color = if isUrgent then Color3.fromRGB(255, 55, 75) else Color3.fromRGB(255, 200, 45)
+			titleLabel.TextColor3 = if isUrgent then Color3.fromRGB(255, 230, 230) else Color3.fromRGB(255, 245, 210)
+			titleLabel.Text = string.format("⏳ SEGURA A VITÓRIA! %ds", remaining)
+			subLabel.TextColor3 = if isUrgent then Color3.fromRGB(255, 195, 95) else Color3.fromRGB(255, 105, 125)
+			subLabel.Text = "CHAT: MANDE SABOTAGEM AGORA!"
+			progressBg.Visible = true
+			progressFill.BackgroundColor3 = if isUrgent then Color3.fromRGB(255, 65, 85) else Color3.fromRGB(255, 205, 50)
+			progressFill.Size = UDim2.fromScale(ratio, 1)
+			pulseHud(if isUrgent then 1.12 else 1.07)
+		else
+			countdownZoomBonus = 0
+			panel.Visible = false
+		end
+	elseif eventName == "CountdownBroken" and data then
+		hudStateToken += 1
+		local myToken = hudStateToken
+		local drop = math.max(1, math.floor(tonumber(data.drop) or GameConfig.COUNTDOWN_BREAK_MIN_DROP_BLOCKS))
+		local donor = tostring(data.donor or "Chat")
+
+		countdownZoomBonus = 0
+		shakeIntensity = math.max(shakeIntensity, 1.15)
+		panel.Visible = true
+		panel.BackgroundColor3 = Color3.fromRGB(72, 12, 22)
+		panelStroke.Color = Color3.fromRGB(255, 40, 70)
+		titleLabel.TextColor3 = Color3.fromRGB(255, 235, 235)
+		titleLabel.Text = string.format("💥 CONTAGEM QUEBRADA! (-%d BLOCOS)", drop)
+		subLabel.TextColor3 = Color3.fromRGB(255, 195, 110)
+		subLabel.Text = string.format("%s SABOTOU O TOPO!", string.upper(donor))
+		progressBg.Visible = false
+		pulseHud(1.16)
+
+		task.delay(2.4, function()
+			if hudStateToken == myToken then
+				panel.Visible = false
+			end
+		end)
+	elseif eventName == "CountdownComplete" and data then
+		hudStateToken += 1
+		local myToken = hudStateToken
+		local stageNum = math.floor(tonumber(data.stage) or 1)
+
+		countdownZoomBonus = 0
+		panel.Visible = true
+		panel.BackgroundColor3 = Color3.fromRGB(48, 36, 10)
+		panelStroke.Color = Color3.fromRGB(255, 220, 65)
+		titleLabel.TextColor3 = Color3.fromRGB(255, 245, 175)
+		titleLabel.Text = "🏆 FASE CONCLUÍDA!"
+		subLabel.TextColor3 = Color3.fromRGB(165, 255, 195)
+		subLabel.Text = string.format("FASE %d VENCIDA — AVANÇANDO!", stageNum)
+		progressBg.Visible = false
+		pulseHud(1.16)
+
+		task.delay(2.4, function()
+			if hudStateToken == myToken then
+				panel.Visible = false
+			end
+		end)
 	end
 end)
 
 RunService.RenderStepped:Connect(function(dt: number)
+	local camera = Workspace.CurrentCamera
 	local npc = Workspace:FindFirstChild("BrainrotProtagonist")
 	local root = if npc then npc:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
 	if not root or not camera then
@@ -30,9 +210,41 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	camera.CameraType = Enum.CameraType.Scriptable
 
-	local offsetDistance = 20 - zoomBonus
-	local desiredPos = root.Position + Vector3.new(12, 8.5, -offsetDistance)
-	local lookTarget = root.Position + Vector3.new(0, 2.5, 4)
+	local rootPos = root.Position
+	local spiralCenter = GameConfig.SPIRAL_CENTER
+	local radialRaw = Vector3.new(rootPos.X - spiralCenter.X, 0, rootPos.Z - spiralCenter.Z)
+	local radialDist = radialRaw.Magnitude
+
+	local desiredPos: Vector3
+	local lookTarget: Vector3
+
+	if radialDist < SPIRAL_ZONE_MAX_RADIUS then
+		-- Cycle 1: Colossal floating Rainbow Road chase camera tuned for 9:16 TikTok OBS capture
+		local outward = if radialDist > 0.01 then radialRaw.Unit else Vector3.new(1, 0, 0)
+		local tangentForward = Vector3.yAxis:Cross(outward).Unit
+		local activeZoom = math.max(zoomBonus, countdownZoomBonus)
+		local zoomScale = math.clamp(1 - (activeZoom / 24), 0.58, 1.0)
+
+		local outwardOffset = 20.0 * zoomScale
+		local behindOffset = 28.0 * zoomScale
+		local heightOffset = 14.0 * zoomScale
+
+		desiredPos = rootPos
+			+ outward * outwardOffset
+			- tangentForward * behindOffset
+			+ Vector3.new(0, heightOffset, 0)
+
+		-- Look far ahead along the sweeping floating skyway ribbon curving into the open skybox
+		lookTarget = rootPos
+			+ tangentForward * 24.0
+			- outward * 3.0
+			+ Vector3.new(0, 4.0, 0)
+	else
+		-- Cycle 2: BossArena framing
+		local offsetDistance = 20 - zoomBonus
+		desiredPos = rootPos + Vector3.new(12, 10, -offsetDistance)
+		lookTarget = rootPos + Vector3.new(0, 2.5, 4)
+	end
 
 	if shakeIntensity > 0.01 then
 		desiredPos += Vector3.new(
@@ -44,5 +256,11 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 
 	local targetCFrame = CFrame.lookAt(desiredPos, lookTarget)
-	camera.CFrame = camera.CFrame:Lerp(targetCFrame, math.clamp(dt * 8, 0, 1))
+	if not cameraInitialized then
+		cameraInitialized = true
+		camera.CFrame = targetCFrame
+	else
+		local alpha = 1 - math.exp(-dt * 8.5)
+		camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
+	end
 end)

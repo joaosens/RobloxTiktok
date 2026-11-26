@@ -4,11 +4,42 @@ GameConfig.MIDDLEWARE_URL = "http://127.0.0.1:3001"
 GameConfig.POLL_INTERVAL = 1.0
 GameConfig.STATE_REPORT_INTERVAL = 1.0
 
+-- Cycle 1: 1500-Block Colossal Floating "Rainbow Road" Spiral (4 sweeping 360-degree turns)
+-- Total Journey = 5 Stages x 1500 Blocks = 7,500 Blocks
 GameConfig.CYCLE1_STAGES = 5
-GameConfig.CYCLE1_TOTAL_BLOCKS = 100
-GameConfig.BLOCK_STEP_HEIGHT = 1.5
-GameConfig.BLOCK_STEP_DEPTH = 4.0
-GameConfig.PATH_WIDTH = 16.0
+GameConfig.CYCLE1_TOTAL_BLOCKS = 1500
+GameConfig.SPIRAL_CENTER = Vector3.new(0, 0, 0)
+GameConfig.SPIRAL_BASE_Y = 5.0
+GameConfig.SPIRAL_RADIUS = 320.0
+GameConfig.SPIRAL_BLOCKS_PER_TURN = 375
+GameConfig.BLOCK_STEP_HEIGHT = 0.42 -- <= 0.45 studs; 157.5 studs vertical clearance per turn (summit Y ~ 635)
+GameConfig.BLOCK_STEP_DEPTH = 5.36 -- Centerline chord ~5.362 studs per spiral plate
+GameConfig.SPIRAL_PLATE_LENGTH = 6.3 -- Exceeds outer chord (~5.563) for zero gaps & zero Z-fighting
+GameConfig.SPIRAL_PLATE_THICKNESS = 1.4
+GameConfig.PATH_WIDTH = 24.0
+
+-- Real R15 Avatar & Animations
+GameConfig.PROTAGONIST_USER_ID = 7192601028
+GameConfig.FALLBACK_HUMANOID_USER_ID = 156 -- Builderman (fallback humanoide R15 oficial caso offline)
+GameConfig.R15_RUN_ANIM_ID = "rbxassetid://507767714"
+GameConfig.R15_IDLE_ANIM_ID = "rbxassetid://507766666"
+
+-- Protagonist Movement Speeds (Continuous High-Speed Sprint)
+GameConfig.BASE_WALK_SPEED = 42
+GameConfig.NEAR_MISS_WALK_SPEED = 16
+GameConfig.CYCLE2_WALK_SPEED = 24
+
+-- Summit Tension Countdown (12s window for chat sabotage at top of Cycle 1)
+GameConfig.FINISH_COUNTDOWN_SECONDS = 12
+GameConfig.COUNTDOWN_BREAK_MIN_DROP_BLOCKS = 25
+
+-- Rainbow LED Plate Settings & Action SFX
+GameConfig.UNSTEPPED_PLATE_COLOR = Color3.fromRGB(115, 120, 130)
+GameConfig.UNSTEPPED_PLATE_MATERIAL = Enum.Material.SmoothPlastic
+GameConfig.RAINBOW_POP_SOUND_ID = "rbxassetid://9119713951"
+GameConfig.RAINBOW_POP_VOLUME = 0.25
+GameConfig.IMPACT_SFX_ID = "rbxassetid://9119713951"
+GameConfig.BOOST_SFX_ID = "rbxassetid://9119713951"
 
 GameConfig.CYCLE2_DURATION_SECONDS = 900 -- 15 minutos (PLAN.md)
 GameConfig.PROTAGONIST_MAX_HP = 100
@@ -19,7 +50,195 @@ GameConfig.NEAR_MISS_CLUTCH_DURATION = 5.0
 
 GameConfig.ANTI_STUCK_SECONDS = 8.0
 GameConfig.ANTI_STUCK_MIN_DISTANCE = 3.0
-GameConfig.ANTI_STUCK_DASH_BLOCKS = 3
+GameConfig.ANTI_STUCK_DASH_BLOCKS = 10
+
+-- Official 5x5 Brainrot Gift Catalog calibrated for 7,500 blocks
+GameConfig.GIFT_CATALOG = {
+	-- BEM (Help)
+	heart_me = {
+		id = "heart_me",
+		brainrotName = "Chill Guy",
+		alignment = "help",
+		action = "mini_heal",
+		blocksDelta = 120,
+		hpDelta = 15,
+		timeFreezeMs = 0,
+		skipCountdown = false,
+		ragdollDuration = 0,
+		impulseSpeed = 0,
+		special = "regen",
+		color = Color3.fromRGB(80, 240, 155),
+		scale = 1.0,
+		emoji = "😎",
+	},
+	finger_heart = {
+		id = "finger_heart",
+		brainrotName = "Chimpanzini Bananini",
+		alignment = "help",
+		action = "push_forward",
+		blocksDelta = 150,
+		hpDelta = 10,
+		timeFreezeMs = 0,
+		skipCountdown = false,
+		ragdollDuration = 0,
+		impulseSpeed = 0,
+		special = "speed_aura",
+		color = Color3.fromRGB(255, 220, 65),
+		scale = 1.1,
+		emoji = "🍌",
+	},
+	ice_cream = {
+		id = "ice_cream",
+		brainrotName = "Tralalero Tralala",
+		alignment = "help",
+		action = "push_forward",
+		blocksDelta = 250,
+		hpDelta = 15,
+		timeFreezeMs = 0,
+		skipCountdown = false,
+		ragdollDuration = 0,
+		impulseSpeed = 0,
+		special = "shark_ally",
+		color = Color3.fromRGB(55, 195, 255),
+		scale = 1.25,
+		emoji = "🦈",
+	},
+	doughnut = {
+		id = "doughnut",
+		brainrotName = "Bailarina Cappucina",
+		alignment = "help",
+		action = "mini_heal",
+		blocksDelta = 750,
+		hpDelta = 30,
+		timeFreezeMs = 0,
+		skipCountdown = false,
+		ragdollDuration = 0,
+		impulseSpeed = 0,
+		special = "pirouette",
+		color = Color3.fromRGB(255, 155, 225),
+		scale = 1.4,
+		emoji = "🩰",
+	},
+	universe = {
+		id = "universe",
+		brainrotName = "Gigachad Dourado",
+		alignment = "help",
+		action = "angel_boost",
+		blocksDelta = 3000,
+		hpDelta = 100,
+		timeFreezeMs = 2000,
+		skipCountdown = true,
+		ragdollDuration = 0,
+		impulseSpeed = 0,
+		special = "arena_clear",
+		color = Color3.fromRGB(255, 215, 50),
+		scale = 2.1,
+		emoji = "🗿",
+	},
+	lion = {
+		id = "lion",
+		brainrotName = "Gigachad Dourado",
+		alignment = "help",
+		action = "angel_boost",
+		blocksDelta = 3000,
+		hpDelta = 100,
+		timeFreezeMs = 2000,
+		skipCountdown = true,
+		ragdollDuration = 0,
+		impulseSpeed = 0,
+		special = "arena_clear",
+		color = Color3.fromRGB(255, 215, 50),
+		scale = 2.1,
+		emoji = "🗿",
+	},
+
+	-- MAL (Sabotage)
+	rose = {
+		id = "rose",
+		brainrotName = "Skibidi Toilet",
+		alignment = "sabotage",
+		action = "push_back",
+		blocksDelta = -75,
+		hpDelta = -6,
+		timeFreezeMs = 0,
+		skipCountdown = false,
+		ragdollDuration = 0.65,
+		impulseSpeed = 55,
+		special = "mini_skibidi",
+		color = Color3.fromRGB(245, 70, 95),
+		scale = 0.95,
+		emoji = "🚽",
+	},
+}
+
+-- Cleanly set gg/corgi/money_gun/galaxy entries without Lua syntax ambiguity
+GameConfig.GIFT_CATALOG.gg = {
+	id = "gg",
+	brainrotName = 'Meme "67"',
+	alignment = "sabotage",
+	action = "mini_slap",
+	blocksDelta = -100,
+	hpDelta = -8,
+	timeFreezeMs = 0,
+	skipCountdown = false,
+	ragdollDuration = 0.80,
+	impulseSpeed = 68,
+	special = "agile_enemy",
+	color = Color3.fromRGB(215, 55, 255),
+	scale = 1.1,
+	emoji = "6️⃣",
+}
+
+GameConfig.GIFT_CATALOG.corgi = {
+	id = "corgi",
+	brainrotName = "Lirili Larila",
+	alignment = "sabotage",
+	action = "spawn_minibot",
+	blocksDelta = -750,
+	hpDelta = -22,
+	timeFreezeMs = 0,
+	skipCountdown = false,
+	ragdollDuration = 1.15,
+	impulseSpeed = 95,
+	special = "area_disruptor",
+	color = Color3.fromRGB(190, 45, 130),
+	scale = 1.35,
+	emoji = "🐘",
+}
+
+GameConfig.GIFT_CATALOG.money_gun = {
+	id = "money_gun",
+	brainrotName = "Bombardiro Crocodilo",
+	alignment = "sabotage",
+	action = "mini_bomb",
+	blocksDelta = -1250,
+	hpDelta = -32,
+	timeFreezeMs = 0,
+	skipCountdown = false,
+	ragdollDuration = 1.35,
+	impulseSpeed = 115,
+	special = "air_miniboss",
+	color = Color3.fromRGB(255, 65, 35),
+	scale = 1.6,
+	emoji = "🐊",
+}
+
+GameConfig.GIFT_CATALOG.galaxy = {
+	id = "galaxy",
+	brainrotName = "Tung Tung Tung Sahur",
+	alignment = "sabotage",
+	action = "spawn_boss_tuntun",
+	blocksDelta = -2250,
+	hpDelta = -50,
+	timeFreezeMs = 2000,
+	skipCountdown = false,
+	ragdollDuration = 1.45,
+	impulseSpeed = 135,
+	special = "boss_tank",
+	color = Color3.fromRGB(165, 40, 255),
+	scale = 2.2,
+	emoji = "🪵",
+}
 
 GameConfig.SKY_THEMES = {
 	{

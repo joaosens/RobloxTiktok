@@ -1,14 +1,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
-local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
-local MapBuilder = require(ServerScriptService:WaitForChild("MapBuilder"))
-local SkyManager = require(ServerScriptService:WaitForChild("SkyManager"))
-local ProtagonistAI = require(ServerScriptService:WaitForChild("ProtagonistAI"))
-local EffectsManager = require(ServerScriptService:WaitForChild("EffectsManager"))
-local MiddlewareClient = require(ServerScriptService:WaitForChild("MiddlewareClient"))
-
--- Ensure RemoteEvents folder exists
+-- Ensure RemoteEvents folder exists before requiring modules that reference it
 local remotes = ReplicatedStorage:FindFirstChild("BrainrotRemotes")
 if not remotes then
 	remotes = Instance.new("Folder")
@@ -20,6 +13,20 @@ if not remotes:FindFirstChild("BroadcastEvent") then
 	ev.Name = "BroadcastEvent"
 	ev.Parent = remotes
 end
+local simulateGiftEvent = remotes:FindFirstChild("SimulateGiftEvent") :: RemoteEvent?
+if not simulateGiftEvent then
+	local simEv = Instance.new("RemoteEvent")
+	simEv.Name = "SimulateGiftEvent"
+	simEv.Parent = remotes
+	simulateGiftEvent = simEv
+end
+
+local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
+local MapBuilder = require(ServerScriptService:WaitForChild("MapBuilder"))
+local SkyManager = require(ServerScriptService:WaitForChild("SkyManager"))
+local ProtagonistAI = require(ServerScriptService:WaitForChild("ProtagonistAI"))
+local EffectsManager = require(ServerScriptService:WaitForChild("EffectsManager"))
+local MiddlewareClient = require(ServerScriptService:WaitForChild("MiddlewareClient"))
 
 local mapData = MapBuilder.build()
 SkyManager.init()
@@ -37,6 +44,7 @@ local function enterCycle1(stage: number)
 	currentWinner = "none"
 	statusText = "Ciclo 1: Caminho aos Céus!"
 	SkyManager.applyStage(currentStage, false)
+	ProtagonistAI.setStage(currentStage)
 	ProtagonistAI.setCycle(1)
 	print(string.format("[GameLoop] Entered Cycle 1 - Stage %d (%s)", currentStage, SkyManager.getStageName(currentStage)))
 end
@@ -52,9 +60,42 @@ local function enterCycle2()
 	print("[GameLoop] Entered Cycle 2 - Boss Rush (900s)")
 end
 
+-- Sync sky & stage when ProtagonistAI overflows (+) or regresses (-) across the 5 sky paths
+ProtagonistAI.setStageChangeHandler(function(newStage: number, enteredCycle2: boolean)
+	if enteredCycle2 then
+		enterCycle2()
+		return
+	end
+	currentCycle = 1
+	currentStage = math.clamp(newStage, 1, GameConfig.CYCLE1_STAGES)
+	currentWinner = "none"
+	statusText = "Ciclo 1: Caminho aos Céus!"
+	SkyManager.applyStage(currentStage, false)
+	print(string.format("[GameLoop] Multi-stage transition -> Cycle 1 - Stage %d (%s)", currentStage, SkyManager.getStageName(currentStage)))
+end)
+
+-- Advance stage ONLY when the full 12-second summit countdown completes unbroken
+ProtagonistAI.setFinishCountdownCompleteHandler(function(completedStage: number, overflowBlocks: number?)
+	if currentCycle ~= 1 or completedStage ~= currentStage then
+		return
+	end
+	if currentStage < GameConfig.CYCLE1_STAGES then
+		enterCycle1(currentStage + 1)
+		if overflowBlocks and overflowBlocks > 0 then
+			ProtagonistAI.pushBlocks(overflowBlocks, "Transbordo")
+		end
+	else
+		enterCycle2()
+	end
+end)
+
 local function buildStatePayload()
 	local telemetry = ProtagonistAI.getTelemetry()
 	local remaining = if currentCycle == 2 then math.max(0, math.ceil(cycle2EndTime - os.clock())) else 0
+	local activeStatusText = statusText
+	if currentCycle == 1 and telemetry.isFinishCountdownActive then
+		activeStatusText = string.format("⏳ CONTAGEM FINAL: %ds — SABOTEM!", telemetry.finishCountdownRemaining)
+	end
 	return {
 		cycle = currentCycle,
 		stage = currentStage,
@@ -69,20 +110,47 @@ local function buildStatePayload()
 		isNearMiss = telemetry.isNearMiss,
 		isTimeFrozen = telemetry.isTimeFrozen,
 		winner = currentWinner,
-		statusText = statusText,
+		statusText = activeStatusText,
 	}
 end
 
 enterCycle1(1)
 
+local function handleForceCycle(targetCycle: number, targetStage: number)
+	if targetCycle == 2 then
+		enterCycle2()
+	else
+		enterCycle1(targetStage)
+	end
+end
+
+-- Local Studio Keyboard Gift Simulator (works offline without Node.js)
+local simRemote = simulateGiftEvent :: RemoteEvent
+simRemote.OnServerEvent:Connect(function(player: Player, giftId: unknown)
+	if type(giftId) ~= "string" then
+		return
+	end
+	local entry = GameConfig.GIFT_CATALOG[giftId]
+	if not entry then
+		return
+	end
+
+	print(string.format("[GiftSimulator] %s triggered '%s' (%s, %+d passos)", player.Name, giftId, entry.brainrotName, entry.blocksDelta))
+	EffectsManager.execute({
+		action = entry.action,
+		user = player.Name,
+		giftId = entry.id,
+		giftLabel = entry.brainrotName,
+		alignment = entry.alignment,
+		blocksDelta = entry.blocksDelta,
+		hpDelta = entry.hpDelta,
+		timeFreezeMs = entry.timeFreezeMs,
+		epic = (entry.timeFreezeMs or 0) > 0,
+	}, handleForceCycle)
+end)
+
 MiddlewareClient.startPolling(function(action)
-	EffectsManager.execute(action, function(targetCycle, targetStage)
-		if targetCycle == 2 then
-			enterCycle2()
-		else
-			enterCycle1(targetStage)
-		end
-	end)
+	EffectsManager.execute(action, handleForceCycle)
 end)
 
 task.spawn(function()
@@ -91,12 +159,13 @@ task.spawn(function()
 		local telemetry = ProtagonistAI.getTelemetry()
 
 		if currentCycle == 1 then
-			if telemetry.currentBlock >= GameConfig.CYCLE1_TOTAL_BLOCKS then
-				if currentStage < GameConfig.CYCLE1_STAGES then
-					enterCycle1(currentStage + 1)
-				else
-					enterCycle2()
-				end
+			-- Safety fallback: trigger 12s summit countdown if at top and not yet counting down or TimeFrozen
+			if
+				telemetry.currentBlock >= GameConfig.CYCLE1_TOTAL_BLOCKS
+				and not telemetry.isFinishCountdownActive
+				and not telemetry.isTimeFrozen
+			then
+				ProtagonistAI.startFinishCountdown(currentStage)
 			end
 		elseif currentCycle == 2 then
 			if telemetry.hp <= 0 then
