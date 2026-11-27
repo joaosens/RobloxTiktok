@@ -211,6 +211,8 @@ RunService.RenderStepped:Connect(function(dt: number)
 	camera.CameraType = Enum.CameraType.Scriptable
 
 	local rootPos = root.Position
+	local head = npc:FindFirstChild("Head") :: BasePart?
+	local facePos = if head then head.Position else (rootPos + Vector3.new(0, 1.8, 0))
 	local spiralCenter = GameConfig.SPIRAL_CENTER
 	local radialRaw = Vector3.new(rootPos.X - spiralCenter.X, 0, rootPos.Z - spiralCenter.Z)
 	local radialDist = radialRaw.Magnitude
@@ -219,31 +221,28 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local lookTarget: Vector3
 
 	if radialDist < SPIRAL_ZONE_MAX_RADIUS then
-		-- Cycle 1: Colossal floating Rainbow Road chase camera tuned for 9:16 TikTok OBS capture
+		-- Cycle 1: Front-Diagonal (Inverted Over-the-Shoulder) camera framing player face, glowing trail & frontal impacts
 		local outward = if radialDist > 0.01 then radialRaw.Unit else Vector3.new(1, 0, 0)
 		local tangentForward = Vector3.yAxis:Cross(outward).Unit
 		local activeZoom = math.max(zoomBonus, countdownZoomBonus)
 		local zoomScale = math.clamp(1 - (activeZoom / 24), 0.58, 1.0)
 
-		local outwardOffset = 20.0 * zoomScale
-		local behindOffset = 28.0 * zoomScale
-		local heightOffset = 14.0 * zoomScale
+		local forwardOffset = 15.5 * zoomScale
+		local sideOffset = 9.5 * zoomScale
+		local heightOffset = 5.6 * zoomScale
 
 		desiredPos = rootPos
-			+ outward * outwardOffset
-			- tangentForward * behindOffset
+			+ tangentForward * forwardOffset
+			+ outward * sideOffset
 			+ Vector3.new(0, heightOffset, 0)
 
-		-- Look far ahead along the sweeping floating skyway ribbon curving into the open skybox
-		lookTarget = rootPos
-			+ tangentForward * 24.0
-			- outward * 3.0
-			+ Vector3.new(0, 4.0, 0)
+		-- Focus on the protagonist face with slight backward bias so lit Rainbow LED plates fill the background
+		lookTarget = facePos - tangentForward * 2.2 - outward * 0.8
 	else
-		-- Cycle 2: BossArena framing
-		local offsetDistance = 20 - zoomBonus
-		desiredPos = rootPos + Vector3.new(12, 10, -offsetDistance)
-		lookTarget = rootPos + Vector3.new(0, 2.5, 4)
+		-- Cycle 2: BossArena front-diagonal over-the-shoulder framing
+		local offsetDistance = 17 - zoomBonus
+		desiredPos = rootPos + root.CFrame.LookVector * offsetDistance + root.CFrame.RightVector * 8.5 + Vector3.new(0, 5.5, 0)
+		lookTarget = facePos - root.CFrame.LookVector * 2.0
 	end
 
 	if shakeIntensity > 0.01 then
@@ -255,12 +254,25 @@ RunService.RenderStepped:Connect(function(dt: number)
 		shakeIntensity = math.max(0, shakeIntensity - dt * 2.5)
 	end
 
+	-- Dynamic Speed FOV conveying high-velocity drags and downhill tumbles
+	local speed = root.AssemblyLinearVelocity.Magnitude
+	desiredPos += root.AssemblyLinearVelocity * 0.02
+
+	local targetFov = if zoomBonus > 0
+		then 56
+		elseif countdownZoomBonus > 0
+		then 64
+		else math.clamp(68 + (speed - 28) * 0.14, 64, 100)
+	local fovAlpha = 1 - math.exp(-dt * 7.5)
+	camera.FieldOfView = camera.FieldOfView + (targetFov - camera.FieldOfView) * fovAlpha
+
 	local targetCFrame = CFrame.lookAt(desiredPos, lookTarget)
 	if not cameraInitialized then
 		cameraInitialized = true
 		camera.CFrame = targetCFrame
 	else
-		local alpha = 1 - math.exp(-dt * 8.5)
+		local followRate = math.clamp(12.0 + speed * 0.14, 12.0, 48.0)
+		local alpha = 1 - math.exp(-dt * followRate)
 		camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 	end
 end)

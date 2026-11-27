@@ -4,8 +4,10 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
+local MapBuilder = require(script.Parent:WaitForChild("MapBuilder"))
 local ProtagonistAI = require(script.Parent:WaitForChild("ProtagonistAI"))
 local SkyManager = require(script.Parent:WaitForChild("SkyManager"))
+local SoundManager = require(script.Parent:WaitForChild("SoundManager"))
 
 local EffectsManager = {}
 
@@ -14,29 +16,158 @@ local broadcastEvent = remotesFolder:WaitForChild("BroadcastEvent") :: RemoteEve
 
 local activeArenaMinions: { Instance } = {}
 
-local function playActionSfx(pos: Vector3, soundId: string, volume: number, pitch: number?)
-	local emitter = Instance.new("Part")
-	emitter.Name = "BrainrotSfxAnchor"
-	emitter.Anchored = true
-	emitter.CanCollide = false
-	emitter.CanTouch = false
-	emitter.Transparency = 1
-	emitter.Size = Vector3.new(1, 1, 1)
-	emitter.CFrame = CFrame.new(pos)
-	emitter.Parent = Workspace
+local function isValidTextureId(tex: string?): boolean
+	if type(tex) ~= "string" then
+		return false
+	end
+	local digits = string.match(tex, "^rbxassetid://(%d+)$")
+	return digits ~= nil and digits ~= "0"
+end
 
-	local sound = Instance.new("Sound")
-	sound.SoundId = soundId
-	sound.Volume = volume
-	sound.PlaybackSpeed = pitch or 1.0
-	sound.RollOffMinDistance = 45
-	sound.RollOffMaxDistance = 260
-	sound.Parent = emitter
+local function resolveFlipbookLayout(layoutName: string): Enum.ParticleFlipbookLayout
+	if layoutName == "Grid2x2" then
+		return Enum.ParticleFlipbookLayout.Grid2x2
+	elseif layoutName == "Grid4x4" then
+		return Enum.ParticleFlipbookLayout.Grid4x4
+	elseif layoutName == "Grid8x8" then
+		return Enum.ParticleFlipbookLayout.Grid8x8
+	end
+	return Enum.ParticleFlipbookLayout.None
+end
 
-	pcall(function()
-		sound:Play()
-	end)
-	Debris:AddItem(emitter, 3.0)
+local function buildEmitterFromSpec(name: string, spec: { [string]: any }): ParticleEmitter
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = name
+	emitter.Texture = if isValidTextureId(spec.texture) then spec.texture else ""
+	emitter.Color = ColorSequence.new(Color3.new(1, 1, 1))
+	emitter.FlipbookLayout = resolveFlipbookLayout(tostring(spec.flipbookLayout or "None"))
+
+	local isOneShot = (spec.mode == "OneShot")
+	emitter.FlipbookMode = if isOneShot
+		then Enum.ParticleFlipbookMode.OneShot
+		else Enum.ParticleFlipbookMode.Loop
+	emitter.FlipbookStartRandom = not isOneShot
+	if not isOneShot and spec.framerate then
+		emitter.FlipbookFramerate = NumberRange.new(spec.framerate.min or 24, spec.framerate.max or 30)
+	end
+
+	local baseSize = tonumber(spec.size) or 8
+	if isOneShot then
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, baseSize * 0.72),
+			NumberSequenceKeypoint.new(0.45, baseSize),
+			NumberSequenceKeypoint.new(1, baseSize * 1.15),
+		})
+	else
+		emitter.Size = NumberSequence.new(baseSize)
+	end
+
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.85, 0.08),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+
+	local lt = spec.lifetime or { min = 0.5, max = 0.7 }
+	emitter.Lifetime = NumberRange.new(lt.min or 0.5, lt.max or 0.7)
+	emitter.Rate = tonumber(spec.rate) or 0
+	emitter.Speed = NumberRange.new(0.2, 1.5)
+	emitter.LockedToPart = (name ~= "Anime-Heavy-Punch")
+	emitter.ZOffset = 1.5
+
+	if name == "Holy-Pillar" then
+		emitter.LightEmission = 0.85
+		emitter.ZOffset = 2.0
+	elseif name == "Anime-Charging-Rush" then
+		emitter.LightEmission = 0.65
+	elseif name == "Anime-Heavy-Punch" then
+		emitter.LightEmission = 0.25
+		emitter.ZOffset = 2.5
+	else
+		emitter.LightEmission = 0.20
+	end
+
+	return emitter
+end
+
+function EffectsManager.ensureVfxTemplates(): Folder
+	local vfxFolder = ReplicatedStorage:FindFirstChild("BrainrotVFX")
+	if not vfxFolder or not vfxFolder:IsA("Folder") then
+		vfxFolder = Instance.new("Folder")
+		vfxFolder.Name = "BrainrotVFX"
+		vfxFolder.Parent = ReplicatedStorage
+	end
+
+	local specs = GameConfig.VFX_SPRITESHEETS or {}
+	for vfxName, spec in pairs(specs) do
+		local existing = vfxFolder:FindFirstChild(vfxName)
+		if existing and existing:IsA("ParticleEmitter") then
+			if isValidTextureId(spec.texture) then
+				existing.Texture = spec.texture
+			end
+		else
+			local emitter = buildEmitterFromSpec(vfxName, spec)
+			emitter.Parent = vfxFolder
+		end
+	end
+
+	return vfxFolder :: Folder
+end
+
+local function attachLoopVfx(targetPart: BasePart?, vfxName: string?): () -> ()
+	if not targetPart or not targetPart.Parent or not vfxName or vfxName == "" then
+		return function() end
+	end
+
+	local vfxFolder = EffectsManager.ensureVfxTemplates()
+	local template = vfxFolder:FindFirstChild(vfxName)
+	local spec = (GameConfig.VFX_SPRITESHEETS or {})[vfxName]
+
+	local att = Instance.new("Attachment")
+	att.Name = "BrainrotLoopVfxAtt_" .. vfxName
+	att.Position = Vector3.new(0, 0.5, 0)
+	att.Parent = targetPart
+
+	local emitter: ParticleEmitter
+	if template and template:IsA("ParticleEmitter") then
+		emitter = template:Clone()
+	else
+		emitter = buildEmitterFromSpec(vfxName, spec or {
+			texture = "",
+			flipbookLayout = "None",
+			mode = "Loop",
+			framerate = { min = 24, max = 30 },
+			size = 7.5,
+			lifetime = { min = 0.45, max = 0.65 },
+			rate = 12,
+		})
+	end
+
+	emitter.Enabled = true
+	emitter.Parent = att
+	if emitter.Texture ~= "" then
+		pcall(function()
+			emitter:Emit(1)
+		end)
+	end
+
+	local light = Instance.new("PointLight")
+	light.Color = if spec and spec.color then spec.color else Color3.fromRGB(255, 220, 120)
+	light.Brightness = 2.0
+	light.Range = 16
+	light.Parent = att
+
+	return function()
+		if emitter.Parent then
+			emitter.Enabled = false
+		end
+		if light.Parent then
+			light.Enabled = false
+		end
+		if att.Parent then
+			Debris:AddItem(att, 0.75)
+		end
+	end
 end
 
 local function spawnImpactBurst(pos: Vector3, color: Color3, maxRadius: number)
@@ -61,87 +192,112 @@ local function spawnImpactBurst(pos: Vector3, color: Color3, maxRadius: number)
 	Debris:AddItem(ring, 0.5)
 end
 
-local function resolveCatalogEntry(action: { [string]: any })
-	local giftId = tostring(action.giftId or "")
-	local entry = GameConfig.GIFT_CATALOG[giftId]
-	if entry then
-		return entry
-	end
+-- Unconditional Heavy Punch flipbook explosion exclusive to VIP Mal (Sahur)
+function EffectsManager.spawnHeavyPunchVfx(pos: Vector3)
+	local vfxFolder = EffectsManager.ensureVfxTemplates()
+	local template = vfxFolder:FindFirstChild("Anime-Heavy-Punch")
 
-	local isHelp = action.alignment == "help"
-	local delta = tonumber(action.blocksDelta) or (if isHelp then 120 else -75)
-	return {
-		id = giftId,
-		brainrotName = tostring(action.giftLabel or (if isHelp then "Aliado Brainrot" else "Inimigo Brainrot")),
-		alignment = if isHelp then "help" else "sabotage",
-		action = tostring(action.action or "push_back"),
-		blocksDelta = delta,
-		hpDelta = tonumber(action.hpDelta) or (if isHelp then 15 else -8),
-		timeFreezeMs = tonumber(action.timeFreezeMs) or 0,
-		skipCountdown = false,
-		ragdollDuration = 0.85,
-		impulseSpeed = 70,
-		special = "",
-		color = if isHelp then Color3.fromRGB(255, 215, 70) else Color3.fromRGB(255, 55, 85),
-		scale = 1.1,
-		emoji = if isHelp then "✨" else "💥",
-	}
+	local anchor = Instance.new("Part")
+	anchor.Name = "BrainrotHeavyPunchVfx"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(1, 1, 1)
+	anchor.CFrame = CFrame.new(pos + Vector3.new(0, 1.2, 0))
+	anchor.Parent = Workspace
+
+	local att = Instance.new("Attachment")
+	att.Parent = anchor
+
+	local emitter = if template and template:IsA("ParticleEmitter")
+		then template:Clone()
+		else buildEmitterFromSpec("Anime-Heavy-Punch", (GameConfig.VFX_SPRITESHEETS or {})["Anime-Heavy-Punch"] or {})
+	emitter.Enabled = false
+	emitter.Parent = att
+	pcall(function()
+		emitter:Emit(2)
+	end)
+
+	local flash = Instance.new("PointLight")
+	flash.Color = Color3.fromRGB(255, 65, 85)
+	flash.Brightness = 5
+	flash.Range = 36
+	flash.Parent = att
+
+	spawnImpactBurst(pos, Color3.fromRGB(255, 55, 65), 34)
+	print("[EffectsManager] VFX Anime-Heavy-Punch emitted for Sahur.")
+	Debris:AddItem(anchor, 1.4)
 end
 
-local function createBrainrotPlaceholder(
+-- Divine Holy Pillar flipbook spawned directly over the player when completing 1,500 blocks
+function EffectsManager.spawnHolyPillar(targetRoot: BasePart?)
+	local vfxFolder = EffectsManager.ensureVfxTemplates()
+	local template = vfxFolder:FindFirstChild("Holy-Pillar")
+
+	local hostPart: BasePart
+	local tempAnchor: BasePart? = nil
+	if targetRoot and targetRoot.Parent then
+		hostPart = targetRoot
+	else
+		local anchor = Instance.new("Part")
+		anchor.Name = "BrainrotHolyPillarAnchor"
+		anchor.Anchored = true
+		anchor.CanCollide = false
+		anchor.CanTouch = false
+		anchor.Transparency = 1
+		anchor.Size = Vector3.new(1, 1, 1)
+		anchor.CFrame = MapBuilder.getCFrameForBlock(GameConfig.CYCLE1_TOTAL_BLOCKS)
+		anchor.Parent = Workspace
+		hostPart = anchor
+		tempAnchor = anchor
+	end
+
+	local att = Instance.new("Attachment")
+	att.Name = "BrainrotHolyPillarAtt"
+	att.Position = Vector3.new(0, 5.5, 0)
+	att.Parent = hostPart
+
+	local emitter = if template and template:IsA("ParticleEmitter")
+		then template:Clone()
+		else buildEmitterFromSpec("Holy-Pillar", (GameConfig.VFX_SPRITESHEETS or {})["Holy-Pillar"] or {})
+	emitter.Enabled = false
+	emitter.Parent = att
+	pcall(function()
+		emitter:Emit(2)
+	end)
+
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 225, 110)
+	light.Brightness = 6
+	light.Range = 42
+	light.Parent = att
+
+	print("[EffectsManager] VFX Holy-Pillar emitted on 1500-block completion.")
+	Debris:AddItem(att, 2.5)
+	if tempAnchor then
+		Debris:AddItem(tempAnchor, 2.6)
+	end
+end
+
+local function attachBrainrotBillboard(
+	attachPart: BasePart,
+	heightSize: number,
 	entry: { [string]: any },
-	spawnCFrame: CFrame,
 	stepsDelta: number
-): (Model, BasePart)
-	local scale = tonumber(entry.scale) or 1.1
+)
+	local old = attachPart:FindFirstChild("BrainrotNameplate")
+	if old then
+		old:Destroy()
+	end
+
 	local isHelp = entry.alignment == "help"
-	local model = Instance.new("Model")
-	model.Name = "BrainrotPlaceholder_" .. tostring(entry.id or "unit")
-
-	local body = Instance.new("Part")
-	body.Name = "Body"
-	body.Anchored = true
-	body.CanCollide = false
-	body.CanTouch = false
-	body.Material = Enum.Material.Neon
-	body.Color = entry.color or (if isHelp then Color3.fromRGB(255, 215, 70) else Color3.fromRGB(255, 55, 85))
-	body.Size = Vector3.new(3.2 * scale, 4.4 * scale, 2.8 * scale)
-	body.CFrame = spawnCFrame
-	body.Parent = model
-
-	local eyeColor = if isHelp then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(255, 235, 65)
-	local eyeL = Instance.new("Part")
-	eyeL.Name = "EyeL"
-	eyeL.Anchored = false
-	eyeL.Massless = true
-	eyeL.CanCollide = false
-	eyeL.CanTouch = false
-	eyeL.Material = Enum.Material.Neon
-	eyeL.Color = eyeColor
-	eyeL.Size = Vector3.new(0.6 * scale, 0.6 * scale, 0.4 * scale)
-	eyeL.CFrame = spawnCFrame * CFrame.new(-0.75 * scale, 1.1 * scale, -1.45 * scale)
-	eyeL.Parent = model
-
-	local eyeR = eyeL:Clone()
-	eyeR.Name = "EyeR"
-	eyeR.CFrame = spawnCFrame * CFrame.new(0.75 * scale, 1.1 * scale, -1.45 * scale)
-	eyeR.Parent = model
-
-	local weld1 = Instance.new("WeldConstraint")
-	weld1.Part0 = body
-	weld1.Part1 = eyeL
-	weld1.Parent = body
-
-	local weld2 = Instance.new("WeldConstraint")
-	weld2.Part0 = body
-	weld2.Part1 = eyeR
-	weld2.Parent = body
-
 	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "BrainrotNameplate"
 	billboard.Size = UDim2.new(0, 220, 0, 62)
-	billboard.StudsOffset = Vector3.new(0, 3.6 * scale, 0)
+	billboard.StudsOffset = Vector3.new(0, heightSize * 0.55 + 1.8, 0)
 	billboard.AlwaysOnTop = true
-	billboard.Parent = body
+	billboard.Parent = attachPart
 
 	local bg = Instance.new("Frame")
 	bg.Size = UDim2.fromScale(1, 1)
@@ -166,7 +322,7 @@ local function createBrainrotPlaceholder(
 	nameLbl.Font = Enum.Font.GothamBlack
 	nameLbl.TextScaled = true
 	nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	nameLbl.Text = string.format("%s %s", tostring(entry.emoji or ""), string.upper(tostring(entry.brainrotName)))
+	nameLbl.Text = string.format("%s %s", tostring(entry.emoji or ""), string.upper(tostring(entry.brainrotName or entry.modelName or "BRAINROT")))
 	nameLbl.Parent = bg
 
 	local deltaLbl = Instance.new("TextLabel")
@@ -180,11 +336,173 @@ local function createBrainrotPlaceholder(
 		then string.format("+%d PASSOS", stepsDelta)
 		else string.format("%d PASSOS", stepsDelta)
 	deltaLbl.Parent = bg
+end
 
+-- Auto-scale incongruent Brainrot3D models to a standardized humanoid height without adding punch animations
+function EffectsManager.ScaleBrainrot(model: Model, targetSize: number): (Model?, BasePart?, Vector3?)
+	local partList: { BasePart } = {}
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("Script") or desc:IsA("LocalScript") or desc:IsA("AnimationController") or desc:IsA("Animator") then
+			desc:Destroy()
+		elseif desc:IsA("BasePart") then
+			table.insert(partList, desc)
+		end
+	end
+
+	if #partList == 0 then
+		return nil, nil, nil
+	end
+
+	local okExtents, extents = pcall(function()
+		return model:GetExtentsSize()
+	end)
+	if not okExtents or not extents then
+		return nil, nil, nil
+	end
+
+	local refAxis = math.max(extents.Y, math.max(extents.X, extents.Z) * 0.65, 0.01)
+	local desiredSize = math.max(1.5, tonumber(targetSize) or 6.0)
+	local scaleFactor = math.clamp(desiredSize / refAxis, 0.05, 50.0)
+	pcall(function()
+		model:ScaleTo(model:GetScale() * scaleFactor)
+	end)
+
+	local boxCF, scaledSize = model:GetBoundingBox()
+	local moverRoot = Instance.new("Part")
+	moverRoot.Name = "BrainrotMoverRoot"
+	moverRoot.Anchored = true
+	moverRoot.CanCollide = false
+	moverRoot.CanTouch = false
+	moverRoot.Transparency = 1
+	moverRoot.Size = Vector3.new(1, 1, 1)
+	moverRoot.CFrame = boxCF
+	moverRoot.Parent = model
+
+	for _, part in ipairs(partList) do
+		part.Anchored = false
+		part.CanCollide = false
+		part.CanTouch = false
+		part.Massless = true
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = moverRoot
+		weld.Part1 = part
+		weld.Parent = moverRoot
+	end
+
+	model.PrimaryPart = moverRoot
+	return model, moverRoot, scaledSize
+end
+
+local function createBrainrotPlaceholder(
+	entry: { [string]: any },
+	spawnCFrame: CFrame,
+	stepsDelta: number
+): (Model, BasePart, Vector3)
+	local targetSize = tonumber(entry.targetSize) or 6.0
+	local unitScale = math.clamp(targetSize / 5.5, 0.85, 2.0)
+	local isHelp = entry.alignment == "help"
+
+	local model = Instance.new("Model")
+	model.Name = "BrainrotPlaceholder_" .. tostring(entry.modelName or entry.id or "unit")
+
+	local bodySize = Vector3.new(3.2 * unitScale, targetSize * 0.78, 2.8 * unitScale)
+	local body = Instance.new("Part")
+	body.Name = "BrainrotMoverRoot"
+	body.Anchored = true
+	body.CanCollide = false
+	body.CanTouch = false
+	body.Material = Enum.Material.Neon
+	body.Color = entry.color or (if isHelp then Color3.fromRGB(255, 215, 70) else Color3.fromRGB(255, 55, 85))
+	body.Size = bodySize
+	body.CFrame = spawnCFrame
+	body.Parent = model
+
+	local eyeColor = if isHelp then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(255, 235, 65)
+	local eyeL = Instance.new("Part")
+	eyeL.Name = "EyeL"
+	eyeL.Anchored = false
+	eyeL.Massless = true
+	eyeL.CanCollide = false
+	eyeL.CanTouch = false
+	eyeL.Material = Enum.Material.Neon
+	eyeL.Color = eyeColor
+	eyeL.Size = Vector3.new(0.55 * unitScale, 0.55 * unitScale, 0.4 * unitScale)
+	eyeL.CFrame = spawnCFrame * CFrame.new(-0.75 * unitScale, bodySize.Y * 0.22, -bodySize.Z * 0.52)
+	eyeL.Parent = model
+
+	local eyeR = eyeL:Clone()
+	eyeR.Name = "EyeR"
+	eyeR.CFrame = spawnCFrame * CFrame.new(0.75 * unitScale, bodySize.Y * 0.22, -bodySize.Z * 0.52)
+	eyeR.Parent = model
+
+	for _, eye in ipairs({ eyeL, eyeR }) do
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = body
+		weld.Part1 = eye
+		weld.Parent = body
+	end
+
+	attachBrainrotBillboard(body, bodySize.Y, entry, stepsDelta)
 	model.PrimaryPart = body
 	model.Parent = Workspace
-	Debris:AddItem(model, 2.2)
-	return model, body
+	return model, body, bodySize
+end
+
+local function spawnBrainrotActor(
+	entry: { [string]: any },
+	spawnCFrame: CFrame,
+	stepsDelta: number
+): (Model, BasePart)
+	local modelFolder = ReplicatedStorage:FindFirstChild("Brainrot3D")
+	local modelName = tostring(entry.modelName or "")
+	local template = if modelFolder and modelName ~= "" then modelFolder:FindFirstChild(modelName) else nil
+
+	if template and template:IsA("Model") then
+		local cloned = template:Clone()
+		local scaledModel, moverRoot, scaledSize = EffectsManager.ScaleBrainrot(cloned, tonumber(entry.targetSize) or 6.0)
+		if scaledModel and moverRoot and scaledSize then
+			scaledModel:PivotTo(spawnCFrame)
+			attachBrainrotBillboard(moverRoot, scaledSize.Y, entry, stepsDelta)
+			scaledModel.Parent = Workspace
+			return scaledModel, moverRoot
+		else
+			cloned:Destroy()
+		end
+	end
+
+	local fallbackModel, fallbackRoot = createBrainrotPlaceholder(entry, spawnCFrame, stepsDelta)
+	return fallbackModel, fallbackRoot
+end
+
+local function resolveCatalogEntry(action: { [string]: any })
+	local giftId = tostring(action.giftId or "")
+	local entry = GameConfig.GIFT_CATALOG[giftId]
+	if entry then
+		return entry
+	end
+
+	local isHelp = action.alignment == "help"
+	local delta = tonumber(action.blocksDelta) or (if isHelp then 120 else -75)
+	return {
+		id = giftId,
+		modelName = if isHelp then "Patapim" else "Ramar",
+		brainrotName = tostring(action.giftLabel or (if isHelp then "Patapim" else "Ramar")),
+		alignment = if isHelp then "help" else "sabotage",
+		action = tostring(action.action or "push_back"),
+		blocksDelta = delta,
+		hpDelta = tonumber(action.hpDelta) or (if isHelp then 15 else -8),
+		timeFreezeMs = tonumber(action.timeFreezeMs) or 0,
+		skipCountdown = false,
+		dragDuration = 1.4,
+		targetSize = 6.0,
+		vfxLoop = "Anime-Dash",
+		ragdollDuration = 1.25,
+		impulseSpeed = 75,
+		special = "",
+		color = if isHelp then Color3.fromRGB(255, 215, 70) else Color3.fromRGB(255, 55, 85),
+		scale = 1.0,
+		emoji = if isHelp then "✨" else "💥",
+	}
 end
 
 local function spawnOrbitingSharkAlly(root: BasePart)
@@ -229,9 +547,19 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 			return
 		end
 
+		local telemetryBefore = ProtagonistAI.getTelemetry()
 		local duration = math.max(1.5, (tonumber(action.timeFreezeMs) or tonumber(entry.timeFreezeMs) or 2000) / 1000)
 		local isSabotage = entry.alignment == "sabotage"
 		local stepsDelta = tonumber(action.blocksDelta) or entry.blocksDelta
+
+		SoundManager.playGiftSound({
+			modelName = tostring(entry.modelName or entry.brainrotName),
+			alignment = entry.alignment,
+			donor = action.user,
+			currentBlock = telemetryBefore.currentBlock,
+			cycle = telemetryBefore.cycle,
+			pos = root.Position,
+		})
 
 		if isSabotage and ProtagonistAI.isFinishCountdownActive() then
 			local anticipatedDrop = math.max(math.abs(stepsDelta), GameConfig.COUNTDOWN_BREAK_MIN_DROP_BLOCKS)
@@ -248,22 +576,24 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 		})
 
 		local targetPos = root.Position
-		if isSabotage then
-			-- Giant Tung Tung Tung Sahur meteor slamming down in front of the avatar
-			local spawnCF = CFrame.new(targetPos + root.CFrame.LookVector * 6 + Vector3.new(0, 85, 0), targetPos)
-			local _, body = createBrainrotPlaceholder(entry, spawnCF, stepsDelta)
-			local fire = Instance.new("Fire")
-			fire.Size = 24
-			fire.Heat = 18
-			fire.Parent = body
+		local actorModel: Model
+		local actorMover: BasePart
+		local stopActorVfx: () -> ()
 
-			TweenService:Create(body, TweenInfo.new(duration * 0.88, Enum.EasingStyle.Exponential, Enum.EasingDirection.In), {
-				CFrame = CFrame.new(targetPos + root.CFrame.LookVector * 3 + Vector3.new(0, 2, 0), targetPos),
+		if isSabotage then
+			-- Giant Sahur drops in front of the avatar with Anime-Charging-Rush loop
+			local impactCF = CFrame.lookAt(targetPos + root.CFrame.LookVector * 4.5 + Vector3.new(0, 1.5, 0), targetPos)
+			local spawnCF = impactCF + Vector3.new(0, 75, 0)
+			actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
+			stopActorVfx = attachLoopVfx(actorMover, entry.vfxLoop or "Anime-Charging-Rush")
+
+			TweenService:Create(actorMover, TweenInfo.new(duration * 0.88, Enum.EasingStyle.Exponential, Enum.EasingDirection.In), {
+				CFrame = impactCF,
 			}):Play()
 		else
-			-- Radiant Gigachad Dourado beam + statue behind the avatar
+			-- Radiant Bombardino VIP beam + Brainrot behind player with Anime-Charging-Rush loop
 			local beam = Instance.new("Part")
-			beam.Name = "GigachadBeam"
+			beam.Name = "BombardinoVipBeam"
 			beam.Anchored = true
 			beam.CanCollide = false
 			beam.CanTouch = false
@@ -275,8 +605,12 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 			beam.Parent = Workspace
 			Debris:AddItem(beam, duration)
 
-			local spawnCF = CFrame.lookAt(targetPos - root.CFrame.LookVector * 9 + Vector3.new(0, 4, 0), targetPos)
-			createBrainrotPlaceholder(entry, spawnCF, stepsDelta)
+			local curBlock = telemetryBefore.currentBlock
+			local spawnCF = if telemetryBefore.cycle == 1
+				then MapBuilder.getCFrameForBlock(math.max(0, curBlock - 2.0))
+				else CFrame.lookAt(targetPos - root.CFrame.LookVector * 8 + Vector3.new(0, 2, 0), targetPos)
+			actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
+			stopActorVfx = attachLoopVfx(actorMover, entry.vfxLoop or "Anime-Charging-Rush")
 		end
 
 		task.wait(duration)
@@ -286,37 +620,79 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 
 		local telemetry = ProtagonistAI.getTelemetry()
 		if isSabotage then
-			playActionSfx(root.Position, GameConfig.IMPACT_SFX_ID, 0.9, 0.72)
-			spawnImpactBurst(root.Position, Color3.fromRGB(255, 55, 45), 36)
-			broadcastEvent:FireAllClients("CameraShake", { intensity = 1.8 })
+			SoundManager.playPunchImpact(root.Position)
+			broadcastEvent:FireAllClients("CameraShake", { intensity = 1.9 })
+
+			-- Unconditional Anime-Heavy-Punch explosion right before Ragdoll for Sahur!
+			if entry.vfxImpact == "Anime-Heavy-Punch" then
+				EffectsManager.spawnHeavyPunchVfx(root.Position)
+			end
+
+			local stopRootVfx = attachLoopVfx(root, entry.vfxLoop or "Anime-Charging-Rush")
+			local function cleanupSabotage()
+				stopActorVfx()
+				stopRootVfx()
+				if actorModel and actorModel.Parent then
+					actorModel:Destroy()
+				end
+			end
+
 			if telemetry.cycle == 1 then
 				ProtagonistAI.applySabotageImpact(
 					stepsDelta,
 					action.user,
-					entry.ragdollDuration or 1.45,
-					entry.impulseSpeed or 135
+					entry.ragdollDuration or 3.2,
+					entry.impulseSpeed or 160,
+					function(floatBlock: number)
+						if actorModel.Parent then
+							local followCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, floatBlock + 2.2))
+							actorModel:PivotTo(CFrame.lookAt(followCF.Position + Vector3.new(0, 1.5, 0), followCF.Position - followCF.LookVector * 6))
+						end
+					end,
+					cleanupSabotage
 				)
 			else
 				ProtagonistAI.applyDamage(math.abs(tonumber(action.hpDelta) or entry.hpDelta or 50))
-				ProtagonistAI.applySabotageImpact(0, action.user, 1.0, 95)
+				ProtagonistAI.applySabotageImpact(0, action.user, 1.0, 95, nil, cleanupSabotage)
 			end
 		else
-			playActionSfx(root.Position, GameConfig.BOOST_SFX_ID, 0.85, 1.35)
-			spawnImpactBurst(root.Position, Color3.fromRGB(255, 225, 85), 32)
+			SoundManager.startDragLoop(root)
 			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.9 })
+			local stopRootVfx = attachLoopVfx(root, entry.vfxLoop or "Anime-Charging-Rush")
+
+			local function cleanupDrag()
+				stopActorVfx()
+				stopRootVfx()
+				if actorModel and actorModel.Parent then
+					actorModel:Destroy()
+				end
+			end
+
 			if telemetry.cycle == 1 then
-				ProtagonistAI.pushBlocks(stepsDelta, action.user, {
+				ProtagonistAI.dragBlocks(stepsDelta, action.user, {
 					skipCountdown = entry.skipCountdown == true,
+					duration = tonumber(entry.dragDuration) or 3.2,
+					onStep = function(floatBlock: number)
+						if actorModel.Parent then
+							local behindCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - 1.6))
+							actorModel:PivotTo(behindCF + Vector3.new(0, 1.2, 0))
+						end
+					end,
+					onDone = cleanupDrag,
 				})
 			else
 				clearArenaMinions()
 				ProtagonistAI.heal(math.abs(tonumber(action.hpDelta) or 100), true)
+				Debris:AddItem(actorModel, 1.4)
+				task.delay(1.3, cleanupDrag)
 			end
 		end
 	end)
 end
 
 function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle: number, stage: number) -> ())?)
+	EffectsManager.ensureVfxTemplates()
+
 	if action.action == "force_cycle" then
 		if onForceCycle then
 			onForceCycle(tonumber(action.targetCycle) or 1, tonumber(action.targetStage) or 1)
@@ -341,22 +717,26 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 	local telemetry = ProtagonistAI.getTelemetry()
 	local stepsDelta = tonumber(action.blocksDelta) or entry.blocksDelta
 	local hpDelta = tonumber(action.hpDelta) or entry.hpDelta
+	local vfxName = tostring(entry.vfxLoop or "Anime-Dash")
+
+	SoundManager.playGiftSound({
+		modelName = tostring(entry.modelName or entry.brainrotName),
+		alignment = entry.alignment,
+		donor = action.user,
+		currentBlock = telemetry.currentBlock,
+		cycle = telemetry.cycle,
+		pos = root.Position,
+	})
 
 	if entry.alignment == "help" then
-		-- Spawn Brainrot ally BEHIND the avatar and lunge forward to boost
-		local startPos = root.Position - root.CFrame.LookVector * 14 + Vector3.new(0, 1.2, 0)
-		local spawnCF = CFrame.lookAt(startPos, root.Position)
-		local _, body = createBrainrotPlaceholder(entry, spawnCF, stepsDelta)
+		-- BEM: Spawn static-pose Brainrot behind player, attach loop VFX, and drag up via LinearVelocity!
+		local behindCF = if telemetry.cycle == 1
+			then MapBuilder.getCFrameForBlock(math.max(0, telemetry.currentBlock - 2.0))
+			else CFrame.lookAt(root.Position - root.CFrame.LookVector * 8 + Vector3.new(0, 1.2, 0), root.Position)
+		local actorModel, actorMover = spawnBrainrotActor(entry, behindCF, stepsDelta)
+		local stopActorVfx = attachLoopVfx(actorMover, vfxName)
+		local stopRootVfx = attachLoopVfx(root, vfxName)
 
-		local targetCF = CFrame.lookAt(root.Position - root.CFrame.LookVector * 2.5, root.Position + root.CFrame.LookVector * 6)
-		if entry.special == "pirouette" then
-			targetCF = targetCF * CFrame.Angles(0, math.rad(360), 0)
-		end
-		TweenService:Create(body, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			CFrame = targetCF,
-		}):Play()
-
-		playActionSfx(root.Position, GameConfig.BOOST_SFX_ID, 0.55, 1.25)
 		spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(55, 240, 145), 14)
 
 		if entry.special == "speed_aura" then
@@ -366,39 +746,93 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 		end
 
 		if telemetry.cycle == 1 then
-			ProtagonistAI.pushBlocks(stepsDelta, action.user, { skipCountdown = entry.skipCountdown == true })
+			SoundManager.startDragLoop(root)
+			local function cleanupDrag()
+				stopActorVfx()
+				stopRootVfx()
+				if actorModel and actorModel.Parent then
+					actorModel:Destroy()
+				end
+			end
+
+			ProtagonistAI.dragBlocks(stepsDelta, action.user, {
+				skipCountdown = entry.skipCountdown == true,
+				duration = tonumber(entry.dragDuration) or 1.6,
+				onStep = function(floatBlock: number)
+					if actorModel.Parent then
+						local followCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - 1.5))
+						actorModel:PivotTo(followCF + Vector3.new(0, 1.0, 0))
+					end
+				end,
+				onDone = cleanupDrag,
+			})
 		else
 			local grantShield = (entry.special == "pirouette")
 			ProtagonistAI.heal(math.abs(hpDelta), grantShield)
+			task.delay(1.2, function()
+				stopActorVfx()
+				stopRootVfx()
+				if actorModel.Parent then
+					actorModel:Destroy()
+				end
+			end)
 		end
 	else
-		-- Spawn Brainrot enemy IN FRONT of the avatar, lunge into them, play impact SFX & trigger Ragdoll!
-		local startPos = root.Position + root.CFrame.LookVector * 16 + Vector3.new(0, 1.5, 0)
-		local spawnCF = CFrame.lookAt(startPos, root.Position)
-		local _, body = createBrainrotPlaceholder(entry, spawnCF, stepsDelta)
+		-- MAL: Spawn static-pose Brainrot in front, rush into collision, trigger VectorForce Ragdoll!
+		local spawnCF = if telemetry.cycle == 1
+			then (function()
+				local frontCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, telemetry.currentBlock + 5.2))
+				return CFrame.lookAt(frontCF.Position + Vector3.new(0, 1.2, 0), frontCF.Position - frontCF.LookVector * 10)
+			end)()
+			else CFrame.lookAt(root.Position + root.CFrame.LookVector * 16 + Vector3.new(0, 1.5, 0), root.Position)
 
-		TweenService:Create(body, TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
-			CFrame = CFrame.lookAt(root.Position + root.CFrame.LookVector * 1.8, root.Position),
+		local actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
+		local stopActorVfx = attachLoopVfx(actorMover, vfxName)
+
+		local impactCF = CFrame.lookAt(root.Position + root.CFrame.LookVector * 2.4 + Vector3.new(0, 0.8, 0), root.Position)
+		TweenService:Create(actorMover, TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			CFrame = impactCF,
 		}):Play()
 
-		task.delay(0.18, function()
+		task.delay(0.19, function()
 			if not root.Parent then
+				stopActorVfx()
+				if actorModel.Parent then
+					actorModel:Destroy()
+				end
 				return
 			end
-			playActionSfx(root.Position, GameConfig.IMPACT_SFX_ID, 0.75, 0.95)
-			spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(255, 55, 85), 16)
-			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.75 })
+
+			SoundManager.playPunchImpact(root.Position)
+			spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(255, 55, 85), 18)
+			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.85 })
+
+			local stopRootVfx = attachLoopVfx(root, vfxName)
+			local function cleanupSabotage()
+				stopActorVfx()
+				stopRootVfx()
+				if actorModel and actorModel.Parent then
+					actorModel:Destroy()
+				end
+			end
 
 			if telemetry.cycle == 1 then
 				ProtagonistAI.applySabotageImpact(
 					stepsDelta,
 					action.user,
-					entry.ragdollDuration or 0.85,
-					entry.impulseSpeed or 70
+					entry.ragdollDuration or 1.25,
+					entry.impulseSpeed or 75,
+					function(floatBlock: number)
+						if actorModel.Parent then
+							local followCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, floatBlock + 1.8))
+							actorModel:PivotTo(CFrame.lookAt(followCF.Position + Vector3.new(0, 1.0, 0), followCF.Position - followCF.LookVector * 6))
+						end
+					end,
+					cleanupSabotage
 				)
 			else
 				ProtagonistAI.applyDamage(math.abs(hpDelta))
-				ProtagonistAI.applySabotageImpact(0, action.user, 0.55, 55)
+				ProtagonistAI.applySabotageImpact(0, action.user, 0.75, 65, nil, cleanupSabotage)
 			end
 		end)
 	end

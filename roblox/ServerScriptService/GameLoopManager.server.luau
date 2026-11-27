@@ -24,12 +24,15 @@ end
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
 local MapBuilder = require(ServerScriptService:WaitForChild("MapBuilder"))
 local SkyManager = require(ServerScriptService:WaitForChild("SkyManager"))
+local SoundManager = require(ServerScriptService:WaitForChild("SoundManager"))
 local ProtagonistAI = require(ServerScriptService:WaitForChild("ProtagonistAI"))
 local EffectsManager = require(ServerScriptService:WaitForChild("EffectsManager"))
 local MiddlewareClient = require(ServerScriptService:WaitForChild("MiddlewareClient"))
 
 local mapData = MapBuilder.build()
+EffectsManager.ensureVfxTemplates()
 SkyManager.init()
+SoundManager.init()
 ProtagonistAI.init(mapData)
 
 local currentCycle: number = 1
@@ -44,6 +47,7 @@ local function enterCycle1(stage: number)
 	currentWinner = "none"
 	statusText = "Ciclo 1: Caminho aos Céus!"
 	SkyManager.applyStage(currentStage, false)
+	SoundManager.setCycleBgm(1)
 	ProtagonistAI.setStage(currentStage)
 	ProtagonistAI.setCycle(1)
 	print(string.format("[GameLoop] Entered Cycle 1 - Stage %d (%s)", currentStage, SkyManager.getStageName(currentStage)))
@@ -56,9 +60,16 @@ local function enterCycle2()
 	cycle2EndTime = os.clock() + GameConfig.CYCLE2_DURATION_SECONDS
 	statusText = "Ciclo 2: Tente Me Derrotar (15 min)!"
 	SkyManager.applyBossArenaTheme()
+	SoundManager.setCycleBgm(2)
 	ProtagonistAI.setCycle(2)
 	print("[GameLoop] Entered Cycle 2 - Boss Rush (900s)")
 end
+
+-- Divine Holy-Pillar VFX + Respect-GTA audio every time a 1,500-block stage path is completed
+ProtagonistAI.setPathCompleteHandler(function(_completedStage: number, pos: Vector3)
+	EffectsManager.spawnHolyPillar(ProtagonistAI.getRootPart())
+	SoundManager.playPathComplete(pos)
+end)
 
 -- Sync sky & stage when ProtagonistAI overflows (+) or regresses (-) across the 5 sky paths
 ProtagonistAI.setStageChangeHandler(function(newStage: number, enteredCycle2: boolean)
@@ -82,7 +93,9 @@ ProtagonistAI.setFinishCountdownCompleteHandler(function(completedStage: number,
 	if currentStage < GameConfig.CYCLE1_STAGES then
 		enterCycle1(currentStage + 1)
 		if overflowBlocks and overflowBlocks > 0 then
-			ProtagonistAI.pushBlocks(overflowBlocks, "Transbordo")
+			ProtagonistAI.dragBlocks(overflowBlocks, "Transbordo", {
+				duration = math.clamp(0.8 + overflowBlocks * 0.0018, 0.8, 3.0),
+			})
 		end
 	else
 		enterCycle2()
@@ -126,7 +139,7 @@ end
 
 -- Local Studio Keyboard Gift Simulator (works offline without Node.js)
 local simRemote = simulateGiftEvent :: RemoteEvent
-simRemote.OnServerEvent:Connect(function(player: Player, giftId: unknown)
+simRemote.OnServerEvent:Connect(function(player: Player, giftId: unknown, donorOverride: unknown)
 	if type(giftId) ~= "string" then
 		return
 	end
@@ -135,10 +148,14 @@ simRemote.OnServerEvent:Connect(function(player: Player, giftId: unknown)
 		return
 	end
 
-	print(string.format("[GiftSimulator] %s triggered '%s' (%s, %+d passos)", player.Name, giftId, entry.brainrotName, entry.blocksDelta))
+	local donorName = if type(donorOverride) == "string" and donorOverride ~= ""
+		then donorOverride
+		else player.Name
+
+	print(string.format("[GiftSimulator] %s triggered '%s' (%s, %+d passos)", donorName, giftId, tostring(entry.modelName or entry.brainrotName), entry.blocksDelta))
 	EffectsManager.execute({
 		action = entry.action,
-		user = player.Name,
+		user = donorName,
 		giftId = entry.id,
 		giftLabel = entry.brainrotName,
 		alignment = entry.alignment,

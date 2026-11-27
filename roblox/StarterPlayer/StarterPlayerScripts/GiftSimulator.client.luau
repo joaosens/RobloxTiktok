@@ -6,12 +6,16 @@ local remotes = ReplicatedStorage:WaitForChild("BrainrotRemotes")
 local simulateGiftEvent = remotes:WaitForChild("SimulateGiftEvent") :: RemoteEvent
 
 local KEYBINDS = {
-	{ key = Enum.KeyCode.One, label = "1", giftId = "rose", title = "Skibidi (-75)", isHelp = false },
-	{ key = Enum.KeyCode.Two, label = "2", giftId = "heart_me", title = "Chill Guy (+120)", isHelp = true },
+	{ key = Enum.KeyCode.One, label = "1", giftId = "rose", title = "Ramar (-75)", isHelp = false },
+	{ key = Enum.KeyCode.Two, label = "2", giftId = "heart_me", title = "Patapim (+120)", isHelp = true },
 	{ key = Enum.KeyCode.Three, label = "3", giftId = "corgi", title = "Lirili (-750)", isHelp = false },
-	{ key = Enum.KeyCode.Four, label = "4", giftId = "doughnut", title = "Bailarina (+750)", isHelp = true },
-	{ key = Enum.KeyCode.Five, label = "5", giftId = "galaxy", title = "Tung Tung (-2250)", isHelp = false },
-	{ key = Enum.KeyCode.Six, label = "6", giftId = "universe", title = "Gigachad (+3000)", isHelp = true },
+	{ key = Enum.KeyCode.Four, label = "4", giftId = "doughnut", title = "Chimpanzini (+750)", isHelp = true },
+	{ key = Enum.KeyCode.Five, label = "5", giftId = "galaxy", title = "Sahur (-2250 VIP)", isHelp = false },
+	{ key = Enum.KeyCode.Six, label = "6", giftId = "universe", title = "Bombardino (+3000 VIP)", isHelp = true },
+	{ key = Enum.KeyCode.Seven, label = "7", giftId = "finger_heart", title = "Trippi_Troppi (+150)", isHelp = true },
+	{ key = Enum.KeyCode.Eight, label = "8", giftId = "ice_cream", title = "Tralalero (+250)", isHelp = true },
+	{ key = Enum.KeyCode.Nine, label = "9", giftId = "gg", title = "Boneca (-100)", isHelp = false },
+	{ key = Enum.KeyCode.Zero, label = "0", giftId = "money_gun", title = "Bombombini (-1250)", isHelp = false },
 }
 
 local localPlayer = Players.LocalPlayer
@@ -33,7 +37,7 @@ local container = Instance.new("Frame")
 container.Name = "SimContainer"
 container.AnchorPoint = Vector2.new(0, 1)
 container.Position = UDim2.new(0, 14, 1, -14)
-container.Size = UDim2.new(0, 210, 0, 168)
+container.Size = UDim2.new(0, 224, 0, 260)
 container.BackgroundColor3 = Color3.fromRGB(12, 14, 24)
 container.BackgroundTransparency = 0.22
 container.BorderSizePixel = 0
@@ -57,7 +61,7 @@ header.Font = Enum.Font.GothamBold
 header.TextSize = 11
 header.TextXAlignment = Enum.TextXAlignment.Left
 header.TextColor3 = Color3.fromRGB(190, 205, 245)
-header.Text = "🎮 SIMULADOR (TECLAS 1–6)"
+header.Text = "🎮 SIMULADOR (TECLAS 1–0)"
 header.Parent = container
 
 local rowButtons: { [string]: TextButton } = {}
