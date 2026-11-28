@@ -53,6 +53,7 @@ local activeDragCleanupCb: (() -> ())? = nil
 
 local activeRagdollConn: RBXScriptConnection? = nil
 local activeRagdollForce: VectorForce? = nil
+local activeRagdollAngVel: AngularVelocity? = nil
 local activeRagdollCleanupCb: (() -> ())? = nil
 
 local speedAuraBonus = 0
@@ -156,7 +157,7 @@ local function computeOnRailsDuration(blockCount: number): number
 	return math.clamp(
 		math.abs(blockCount) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.015),
 		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 10.0
 	)
 end
 
@@ -479,6 +480,10 @@ local function cancelActiveRagdoll()
 	if activeRagdollForce then
 		activeRagdollForce:Destroy()
 		activeRagdollForce = nil
+	end
+	if activeRagdollAngVel then
+		activeRagdollAngVel:Destroy()
+		activeRagdollAngVel = nil
 	end
 
 	SoundManager.stopRagdollFall()
@@ -1168,7 +1173,7 @@ function ProtagonistAI.dragBlocks(
 	local totalDuration = math.clamp(
 		(options and options.duration) or computeOnRailsDuration(delta),
 		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 10.0
 	)
 
 	if skipCountdown and isFinishCountdownActive then
@@ -1453,7 +1458,7 @@ function ProtagonistAI.applySabotageImpact(
 	local dropDur = math.clamp(
 		ragdollDuration or computeOnRailsDuration(effectiveDrop),
 		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 10.0
 	)
 	local scaledImpulse = (impulseSpeed or 80) * (MULT.KNOCKBACK_IMPULSE or 1.0)
 	local initialSpeed = math.clamp(scaledImpulse, 25, 260)
@@ -1462,10 +1467,21 @@ function ProtagonistAI.applySabotageImpact(
 	setRagdollEnabled(true)
 	SoundManager.playRagdollFall(rootPart.Position)
 
+	local rootAtt = ensurePhysicsAttachment()
+	if rootAtt then
+		local angVel = Instance.new("AngularVelocity")
+		angVel.Name = "BrainrotTumbleAngularVelocity"
+		angVel.Attachment0 = rootAtt
+		angVel.RelativeTo = Enum.ActuatorRelativeTo.Attachment0
+		angVel.MaxTorque = math.huge
+		angVel.AngularVelocity = Vector3.new(20, 0, 0)
+		angVel.Parent = rootPart
+		activeRagdollAngVel = angVel
+	end
+
 	if activeCycle ~= 1 then
 		-- Cycle 2 BossArena physical VectorForce knockback & recover in place
 		rootPart.Anchored = false
-		local rootAtt = ensurePhysicsAttachment()
 		if not rootAtt then
 			cancelActiveRagdoll()
 			return
@@ -1498,6 +1514,10 @@ function ProtagonistAI.applySabotageImpact(
 			if activeRagdollForce then
 				activeRagdollForce:Destroy()
 				activeRagdollForce = nil
+			end
+			if activeRagdollAngVel then
+				activeRagdollAngVel:Destroy()
+				activeRagdollAngVel = nil
 			end
 			SoundManager.stopRagdollFall()
 			if rootPart then
@@ -1537,6 +1557,10 @@ function ProtagonistAI.applySabotageImpact(
 		if activeRagdollConn then
 			activeRagdollConn:Disconnect()
 			activeRagdollConn = nil
+		end
+		if activeRagdollAngVel then
+			activeRagdollAngVel:Destroy()
+			activeRagdollAngVel = nil
 		end
 		SoundManager.stopRagdollFall()
 

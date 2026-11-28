@@ -206,9 +206,40 @@ local function ensureAudioFolder(): Folder
 	return folder
 end
 
+local BrainrotAudio: Folder = if RunService:IsServer()
+	then ensureAudioFolder()
+	else (ReplicatedStorage:WaitForChild("BrainrotAudio") :: Folder)
+
+local function PlaySound(soundName: string, parentPart: Instance?): Sound?
+	local targetParent = parentPart or SoundService
+	local lowerTarget = string.lower(soundName)
+	for _, item in ipairs(BrainrotAudio:GetDescendants()) do
+		if item:IsA("Sound") and (item.Name == soundName or string.lower(item.Name) == lowerTarget or string.lower(item.Name) == (lowerTarget .. ".mp3")) then
+			if isValidRobloxSoundId(item.SoundId) then
+				local clone = item:Clone()
+				clone.Parent = targetParent
+				pcall(function()
+					clone:Play()
+				end)
+				local cleaned = false
+				clone.Ended:Connect(function()
+					if not cleaned then
+						cleaned = true
+						clone:Destroy()
+					end
+				end)
+				Debris:AddItem(clone, 10.0)
+				return clone
+			end
+		end
+	end
+	return nil
+end
+SoundManager.PlaySound = PlaySound
+
 local function resolveSoundSpec(key: string): (string?, SoundSpec?)
 	local spec = SOUND_REGISTRY[key]
-	local folder = audioRootFolder or ReplicatedStorage:FindFirstChild("BrainrotAudio")
+	local folder = BrainrotAudio or ReplicatedStorage:FindFirstChild("BrainrotAudio")
 	if folder then
 		local lowerTarget = string.lower(key)
 		for _, desc in ipairs(folder:GetDescendants()) do
@@ -235,6 +266,13 @@ local function resolveSoundSpec(key: string): (string?, SoundSpec?)
 end
 
 local function playGlobalOneShot(key: string, pitchOverride: number?, volumeOverride: number?)
+	if not RunService:IsServer() then
+		local played = PlaySound(key, SoundService)
+		if played then
+			return
+		end
+	end
+
 	local soundId, spec = resolveSoundSpec(key)
 	if not soundId then
 		return

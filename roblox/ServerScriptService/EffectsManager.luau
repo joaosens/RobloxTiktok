@@ -9,7 +9,7 @@ local ProtagonistAI = require(script.Parent:WaitForChild("ProtagonistAI"))
 local SkyManager = require(script.Parent:WaitForChild("SkyManager"))
 local SoundManager = require(ReplicatedStorage:WaitForChild("SoundManager"))
 
-local brainrot3DFolder = ReplicatedStorage:WaitForChild("Brainrot3D")
+local Brainrot3DFolder = ReplicatedStorage:WaitForChild("Brainrot3D")
 
 local PHYS = GameConfig.PHYSICS
 local MULT = GameConfig.MULTIPLIERS
@@ -57,27 +57,16 @@ local function computeClampedSabotageSteps(telemetry: { [string]: any }, rawStep
 end
 
 local function computeEventDuration(stepsDelta: number): number
-	return math.clamp(
-		math.abs(stepsDelta) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.015),
-		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
-	)
+	return math.clamp(math.abs(stepsDelta) * 0.015, 1.5, 10)
 end
 
-local VIP_EXPENSIVE_MODELS: { [string]: boolean } = {
-	Chimpanzini = true,
-	Bombardino = true,
-	Bombombini = true,
-	Sahur = true,
-}
-
-local function isVipExpensiveEntry(entry: { [string]: any }): boolean
-	local modelName = tostring(entry.modelName or "")
-	return VIP_EXPENSIVE_MODELS[modelName] == true or entry.vfxLoop == "Anime-Charging-Rush"
+local function isVipExpensiveEntry(entry: { [string]: any }, stepsDelta: number?): boolean
+	local mag = math.abs(stepsDelta or tonumber(entry.blocksDelta) or 0)
+	return mag >= 1250
 end
 
--- VFX 1 (Top 2 Mais Caros): ParticleEmitter nativo de linhas de velocidade brancas/amarelas opostas ao movimento
-local function attachChargingRushVfx(targetRoot: BasePart, isSabotage: boolean): () -> ()
+-- VFX 1 (>= 1250 blocos): ParticleEmitter nativo de linhas brancas/amarelas emitindo para Back
+local function attachChargingRushVfx(targetRoot: BasePart): () -> ()
 	local rushEmitter = Instance.new("ParticleEmitter")
 	rushEmitter.Name = "BrainrotChargingRushVfx"
 	rushEmitter.Orientation = Enum.ParticleOrientation.VelocityParallel
@@ -93,7 +82,7 @@ local function attachChargingRushVfx(targetRoot: BasePart, isSabotage: boolean):
 	rushEmitter.Speed = NumberRange.new(38, 65)
 	rushEmitter.Lifetime = NumberRange.new(0.22, 0.38)
 	rushEmitter.SpreadAngle = Vector2.new(18, 18)
-	rushEmitter.EmissionDirection = if isSabotage then Enum.NormalId.Front else Enum.NormalId.Back
+	rushEmitter.EmissionDirection = Enum.NormalId.Back
 	rushEmitter.Size = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.45),
 		NumberSequenceKeypoint.new(1, 0.05),
@@ -172,12 +161,12 @@ local function attachCometTrailVfx(targetRoot: BasePart, alignment: string): () 
 	end
 end
 
-local function attachMovementVfx(targetRoot: BasePart?, entry: { [string]: any }): () -> ()
+local function attachMovementVfx(targetRoot: BasePart?, entry: { [string]: any }, stepsDelta: number?): () -> ()
 	if not targetRoot or not targetRoot.Parent then
 		return function() end
 	end
-	if isVipExpensiveEntry(entry) then
-		return attachChargingRushVfx(targetRoot, entry.alignment == "sabotage")
+	if isVipExpensiveEntry(entry, stepsDelta) then
+		return attachChargingRushVfx(targetRoot)
 	end
 	return attachCometTrailVfx(targetRoot, tostring(entry.alignment or "help"))
 end
@@ -512,18 +501,97 @@ local function createBrainrotPlaceholder(
 	return model, body, bodySize
 end
 
-local function findBrainrotTemplate(modelFolder: Instance, modelName: string): Instance?
-	local exact = modelFolder:FindFirstChild(modelName)
-	if exact then
-		return exact
-	end
-	local targetLower = string.lower(modelName)
-	for _, child in ipairs(modelFolder:GetChildren()) do
-		if string.lower(child.Name) == targetLower then
-			return child
+local function getBrainrotModel(name: string): Instance?
+	local targetLower = string.lower(name)
+	for _, child in ipairs(Brainrot3DFolder:GetChildren()) do
+		if child.Name == name or string.lower(child.Name) == targetLower then
+			local clone = child:Clone()
+			if clone:IsA("Model") then
+				local okExt, extents = pcall(function()
+					return clone:GetExtentsSize()
+				end)
+				if not okExt or not extents or extents.Y <= 0.001 then
+					clone:Destroy()
+					return nil
+				end
+				local scale = math.clamp(4 / extents.Y, 0.02, 50)
+				pcall(function()
+					clone:ScaleTo(scale)
+				end)
+				return clone
+			elseif clone:IsA("BasePart") or clone:IsA("MeshPart") then
+				if clone.Size.Y <= 0.001 then
+					clone:Destroy()
+					return nil
+				end
+				local scale = math.clamp(4 / clone.Size.Y, 0.02, 50)
+				clone.Size = clone.Size * scale
+				return clone
+			end
+			clone:Destroy()
 		end
 	end
 	return nil
+end
+
+local function prepareActorAssembly(scaledAsset: Instance): (Model?, BasePart?, Vector3?)
+	local model: Model
+	if scaledAsset:IsA("Model") then
+		model = scaledAsset
+	elseif scaledAsset:IsA("BasePart") or scaledAsset:IsA("MeshPart") then
+		model = Instance.new("Model")
+		model.Name = scaledAsset.Name
+		scaledAsset.Parent = model
+	else
+		return nil, nil, nil
+	end
+
+	local partList: { BasePart } = {}
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("Script")
+			or desc:IsA("LocalScript")
+			or desc:IsA("Humanoid")
+			or desc:IsA("AnimationController")
+			or desc:IsA("Animator")
+			or desc:IsA("JointInstance")
+			or desc:IsA("WeldConstraint")
+			or desc:IsA("Constraint")
+			or desc:IsA("BodyMover")
+		then
+			desc:Destroy()
+		elseif desc:IsA("BasePart") then
+			table.insert(partList, desc)
+		end
+	end
+
+	if #partList == 0 then
+		return nil, nil, nil
+	end
+
+	local boxCF, scaledSize = model:GetBoundingBox()
+	local moverRoot = Instance.new("Part")
+	moverRoot.Name = "BrainrotMoverRoot"
+	moverRoot.Anchored = true
+	moverRoot.CanCollide = false
+	moverRoot.CanTouch = false
+	moverRoot.Transparency = 1
+	moverRoot.Size = Vector3.new(1, 1, 1)
+	moverRoot.CFrame = boxCF
+	moverRoot.Parent = model
+
+	for _, part in ipairs(partList) do
+		part.Anchored = false
+		part.CanCollide = false
+		part.CanTouch = false
+		part.Massless = true
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = moverRoot
+		weld.Part1 = part
+		weld.Parent = moverRoot
+	end
+
+	model.PrimaryPart = moverRoot
+	return model, moverRoot, scaledSize
 end
 
 local function spawnBrainrotActor(
@@ -531,22 +599,18 @@ local function spawnBrainrotActor(
 	spawnCFrame: CFrame,
 	stepsDelta: number
 ): (Model, BasePart)
-	local modelFolder = brainrot3DFolder or ReplicatedStorage:WaitForChild("Brainrot3D")
 	local modelName = tostring(entry.modelName or "")
-	local template = if modelFolder and modelName ~= ""
-		then (modelFolder:FindFirstChild(modelName) or findBrainrotTemplate(modelFolder, modelName))
-		else nil
+	local scaledAsset = if modelName ~= "" then getBrainrotModel(modelName) else nil
 
-	if template then
-		local cloned = template:Clone()
-		local scaledModel, moverRoot, scaledSize = EffectsManager.ScaleBrainrot(cloned, tonumber(entry.targetSize) or 6.0)
-		if scaledModel and moverRoot and scaledSize then
-			scaledModel:PivotTo(spawnCFrame)
+	if scaledAsset then
+		local preparedModel, moverRoot, scaledSize = prepareActorAssembly(scaledAsset)
+		if preparedModel and moverRoot and scaledSize then
+			preparedModel:PivotTo(spawnCFrame)
 			attachBrainrotBillboard(moverRoot, scaledSize.Y, entry, stepsDelta)
-			scaledModel.Parent = Workspace
-			return scaledModel, moverRoot
+			preparedModel.Parent = Workspace
+			return preparedModel, moverRoot
 		else
-			cloned:Destroy()
+			scaledAsset:Destroy()
 		end
 	end
 
@@ -712,7 +776,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				EffectsManager.spawnHeavyPunchVfx(root.Position)
 			end
 
-			local stopRootVfx = attachMovementVfx(root, entry)
+			local stopRootVfx = attachMovementVfx(root, entry, stepsDelta)
 			local function cleanupSabotage()
 				stopActorVfx()
 				stopRootVfx()
@@ -743,7 +807,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 		else
 			SoundManager.startDragLoop(root)
 			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.9 })
-			local stopRootVfx = attachMovementVfx(root, entry)
+			local stopRootVfx = attachMovementVfx(root, entry, stepsDelta)
 
 			local function cleanupDrag()
 				stopActorVfx()
@@ -817,7 +881,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			else CFrame.lookAt(root.Position - root.CFrame.LookVector * 8 + Vector3.new(0, 1.2, 0), root.Position)
 		local actorModel, actorMover = spawnBrainrotActor(entry, behindCF, stepsDelta)
 		local stopActorVfx = attachActorAuraVfx(actorMover, entry)
-		local stopRootVfx = attachMovementVfx(root, entry)
+		local stopRootVfx = attachMovementVfx(root, entry, stepsDelta)
 
 		spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(55, 240, 145), 14)
 
@@ -891,7 +955,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(255, 55, 85), 18)
 			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.85 })
 
-			local stopRootVfx = attachMovementVfx(root, entry)
+			local stopRootVfx = attachMovementVfx(root, entry, stepsDelta)
 			local function cleanupSabotage()
 				stopActorVfx()
 				stopRootVfx()

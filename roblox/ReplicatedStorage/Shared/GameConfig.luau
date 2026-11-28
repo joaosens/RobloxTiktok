@@ -95,7 +95,7 @@ GameConfig.PHYSICS = {
 	RAGDOLL_RECOVER_IDLE_SEC = 0.30,
 	ON_RAILS_SEC_PER_BLOCK = 0.015,
 	ON_RAILS_MIN_DURATION = 1.5,
-	ON_RAILS_MAX_SEGMENT_SEC = 9.0,
+	ON_RAILS_MAX_SEGMENT_SEC = 10.0,
 
 	-- Arrastamento físico rampa acima (LinearVelocity + AlignOrientation)
 	DRAG_MAX_FORCE = 1e6,
