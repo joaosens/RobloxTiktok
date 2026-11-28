@@ -8,7 +8,7 @@ local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
 local MapBuilder = require(script.Parent:WaitForChild("MapBuilder"))
-local SoundManager = require(script.Parent:WaitForChild("SoundManager"))
+local SoundManager = require(ReplicatedStorage:WaitForChild("SoundManager"))
 
 local PHYS = GameConfig.PHYSICS
 local MULT = GameConfig.MULTIPLIERS
@@ -152,12 +152,10 @@ local function teleportRootToCFrame(targetCF: CFrame)
 	npcModel:PivotTo(targetCF)
 end
 
-local function computeTransitionDuration(blocksDelta: number): number
-	return math.clamp(
-		math.abs(blocksDelta) * (PHYS.TRANSITION_TIME_PER_BLOCK or 0.05),
-		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.TRANSITION_MAX_DURATION or 4.0
-	)
+local function computeOnRailsDuration(blockCount: number): number
+	local blocks = math.max(1, math.abs(blockCount))
+	local raw = blocks * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.04)
+	return math.clamp(raw, PHYS.TRANSITION_MIN_DURATION or 1.5, PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0)
 end
 
 local function updateAnimationState()
@@ -351,7 +349,7 @@ local function setRagdollEnabled(enabled: boolean)
 		end
 		for _, part in ipairs(npcModel:GetChildren()) do
 			if part:IsA("BasePart") and part ~= rootPart then
-				part.CanCollide = true
+				part.CanCollide = false
 			end
 		end
 
@@ -388,6 +386,7 @@ local function setRagdollEnabled(enabled: boolean)
 	local standPos = Vector3.new(rootPart.Position.X, math.max(rootPart.Position.Y + 0.5, refCF.Position.Y), rootPart.Position.Z)
 	npcModel:PivotTo(CFrame.lookAt(standPos, standPos + Vector3.new(refCF.LookVector.X, 0, refCF.LookVector.Z)))
 
+	rootPart.Anchored = isTimeFrozen or isFinishCountdownActive
 	pcall(function()
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.Running, true)
@@ -448,6 +447,10 @@ local function cancelActiveDrag()
 
 	SoundManager.stopDragLoop()
 
+	if rootPart and not isTimeFrozen and not isFinishCountdownActive and not isRagdolled then
+		rootPart.Anchored = false
+		rootPart.AssemblyAngularVelocity = Vector3.zero
+	end
 	if humanoid then
 		humanoid.AutoRotate = true
 		if not isTimeFrozen and not isFinishCountdownActive and not isRagdolled then
@@ -477,6 +480,11 @@ local function cancelActiveRagdoll()
 	end
 
 	SoundManager.stopRagdollFall()
+
+	if rootPart and not isTimeFrozen and not isFinishCountdownActive and not isBeingDragged then
+		rootPart.Anchored = false
+		rootPart.AssemblyAngularVelocity = Vector3.zero
+	end
 
 	if isRagdolled then
 		setRagdollEnabled(false)
@@ -1131,7 +1139,7 @@ function ProtagonistAI.setCycle(cycle: number)
 	lastProgressTime = os.clock()
 end
 
--- Smooth physical drag up the spiral using LinearVelocity + TweenService (ZERO CFrame teleports for gifts!)
+-- Sequential On-Rails block-by-block push up the spiral (follows exact helix curve without flying off track)
 function ProtagonistAI.dragBlocks(
 	delta: number,
 	donor: string?,
@@ -1156,9 +1164,9 @@ function ProtagonistAI.dragBlocks(
 	local blocksPerStage = GameConfig.CYCLE1_TOTAL_BLOCKS
 	local totalStages = GameConfig.CYCLE1_STAGES
 	local totalDuration = math.clamp(
-		(options and options.duration) or computeTransitionDuration(delta),
+		(options and options.duration) or computeOnRailsDuration(delta),
 		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.TRANSITION_MAX_DURATION or 4.0
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0
 	)
 
 	if skipCountdown and isFinishCountdownActive then
@@ -1185,39 +1193,13 @@ function ProtagonistAI.dragBlocks(
 	local myToken = dragToken
 	activeDragCleanupCb = if options then options.onDone else nil
 
-	local rootAtt = ensurePhysicsAttachment()
-	if not rootAtt then
-		cancelActiveDrag()
-		return
-	end
-
-	rootPart.Anchored = false
+	rootPart.Anchored = true
+	rootPart.AssemblyLinearVelocity = Vector3.zero
+	rootPart.AssemblyAngularVelocity = Vector3.zero
 	humanoid.PlatformStand = false
 	humanoid.AutoRotate = false
 	humanoid.WalkSpeed = 0
 	updateAnimationState()
-
-	local lv = Instance.new("LinearVelocity")
-	lv.Name = "BrainrotDragLinearVelocity"
-	lv.Attachment0 = rootAtt
-	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-	lv.RelativeTo = Enum.ActuatorRelativeTo.World
-	lv.ForceLimitMode = Enum.ForceLimitMode.Magnitude
-	lv.MaxForce = PHYS.DRAG_MAX_FORCE
-	lv.VectorVelocity = Vector3.zero
-	lv.Parent = rootPart
-	activeDragLinearVel = lv
-
-	local ao = Instance.new("AlignOrientation")
-	ao.Name = "BrainrotDragAlignOrient"
-	ao.Attachment0 = rootAtt
-	ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	ao.RigidityEnabled = false
-	ao.MaxTorque = PHYS.DRAG_ALIGN_MAX_TORQUE
-	ao.Responsiveness = PHYS.DRAG_ALIGN_RESPONSIVENESS
-	ao.CFrame = rootPart.CFrame
-	ao.Parent = rootPart
-	activeDragAlignOrient = ao
 
 	local function finishDrag(overflowForCountdown: number?, enterCountdownAtSummit: boolean)
 		if dragToken ~= myToken then
@@ -1230,36 +1212,22 @@ function ProtagonistAI.dragBlocks(
 			activeDragConn:Disconnect()
 			activeDragConn = nil
 		end
-		if activeDragTween then
-			activeDragTween:Cancel()
-			activeDragTween = nil
-		end
-		if activeDragVal then
-			activeDragVal:Destroy()
-			activeDragVal = nil
-		end
-		if activeDragLinearVel then
-			activeDragLinearVel:Destroy()
-			activeDragLinearVel = nil
-		end
-		if activeDragAlignOrient then
-			activeDragAlignOrient:Destroy()
-			activeDragAlignOrient = nil
-		end
 
 		isBeingDragged = false
 		SoundManager.stopDragLoop()
 
 		if rootPart then
-			local tangent = MapBuilder.getCFrameForBlock(currentBlock).LookVector
-			rootPart.AssemblyLinearVelocity = tangent * GameConfig.BASE_WALK_SPEED
+			local snapCF = MapBuilder.getCFrameForBlock(currentBlock)
+			rootPart.CFrame = snapCF
+			rootPart.AssemblyLinearVelocity = if enterCountdownAtSummit then Vector3.zero else snapCF.LookVector * GameConfig.BASE_WALK_SPEED
 			rootPart.AssemblyAngularVelocity = Vector3.zero
+			rootPart.Anchored = isTimeFrozen or enterCountdownAtSummit
 			lastProgressPos = rootPart.Position
 			lastProgressTime = os.clock()
 		end
 		if humanoid then
 			humanoid.AutoRotate = true
-			humanoid.WalkSpeed = getActiveCycle1WalkSpeed()
+			humanoid.WalkSpeed = if enterCountdownAtSummit then 0 else getActiveCycle1WalkSpeed()
 			if not enterCountdownAtSummit and rootPart then
 				local lookAhead = math.min(blocksPerStage, currentBlock + SPIRAL_LOOKAHEAD_BLOCKS)
 				humanoid:MoveTo(MapBuilder.getPositionForBlock(lookAhead))
@@ -1283,77 +1251,74 @@ function ProtagonistAI.dragBlocks(
 		if dragToken ~= myToken or activeCycle ~= 1 then
 			return false
 		end
-		local val = Instance.new("NumberValue")
-		val.Name = "BrainrotDragBlockProgress"
-		val.Value = fromBlock
-		activeDragVal = val
 
-		local completed = false
-		local tween = TweenService:Create(
-			val,
-			TweenInfo.new(math.max(0.18, segDuration), Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
-			{ Value = toBlock }
-		)
-		activeDragTween = tween
+		local startIdx = math.clamp(math.floor(fromBlock + 0.5), 0, blocksPerStage)
+		local endIdx = math.clamp(math.floor(toBlock + 0.5), startIdx, blocksPerStage)
+		local blockCount = endIdx - startIdx
+		if blockCount <= 0 then
+			return true
+		end
+
+		local dur = math.max(0.25, segDuration)
+		local visualSpeed = math.clamp((blockCount * GameConfig.BLOCK_STEP_DEPTH) / dur, 42, 160)
+		local elapsed = 0
+		local segDone = false
 
 		if activeDragConn then
 			activeDragConn:Disconnect()
 		end
-		activeDragConn = RunService.Heartbeat:Connect(function()
-			if dragToken ~= myToken or not rootPart or not activeDragLinearVel or not activeDragAlignOrient then
+		activeDragConn = RunService.Heartbeat:Connect(function(dt: number)
+			if dragToken ~= myToken or not rootPart then
+				segDone = true
 				return
 			end
-			local curFloat = val.Value
-			local desiredCF = MapBuilder.getCFrameForBlock(curFloat)
-			local liftPos = desiredCF.Position + Vector3.new(0, PHYS.DRAG_LIFT_OFFSET_Y, 0)
-			local vel = (liftPos - rootPart.Position) * PHYS.DRAG_GAIN
-			if vel.Magnitude > PHYS.DRAG_MAX_VELOCITY then
-				vel = vel.Unit * PHYS.DRAG_MAX_VELOCITY
-			end
-			activeDragLinearVel.VectorVelocity = vel
-			activeDragAlignOrient.CFrame = desiredCF
 
-			local floorBlock = math.clamp(math.floor(curFloat + 0.35), 0, blocksPerStage)
-			if floorBlock > currentBlock then
-				currentBlock = floorBlock
+			elapsed = math.min(dur, elapsed + dt)
+			local alpha = elapsed / dur
+			local exactBlock = startIdx + blockCount * alpha
+			local idxA = math.clamp(math.floor(exactBlock), 0, blocksPerStage)
+			local idxB = math.clamp(idxA + 1, 0, blocksPerStage)
+			local frac = exactBlock - idxA
+
+			local stepCF = MapBuilder.getCFrameForBlock(idxA):Lerp(MapBuilder.getCFrameForBlock(idxB), frac)
+			rootPart.CFrame = stepCF
+			rootPart.AssemblyLinearVelocity = stepCF.LookVector * visualSpeed
+
+			local crossedBlock = math.clamp(math.floor(exactBlock), 0, blocksPerStage)
+			if crossedBlock > currentBlock then
+				currentBlock = crossedBlock
 				MapBuilder.lightBlocksUpTo(currentBlock)
-				SoundManager.playStepUp(rootPart.Position)
+				SoundManager.playStepUp(stepCF.Position)
 			end
 
 			if options and options.onStep then
-				options.onStep(curFloat, rootPart.Position)
+				options.onStep(exactBlock, stepCF.Position)
 			end
 			if runTrack and not runTrack.IsPlaying then
 				runTrack.Priority = Enum.AnimationPriority.Action
 				runTrack:Play(0.05)
 				runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 3.2)
 			end
+
+			if elapsed >= dur then
+				segDone = true
+			end
 		end)
 
-		tween.Completed:Connect(function()
-			completed = true
-		end)
-		tween:Play()
-
-		while not completed and dragToken == myToken do
-			task.wait(0.03)
+		while not segDone and dragToken == myToken do
+			task.wait(0.02)
 		end
 
 		if activeDragConn then
 			activeDragConn:Disconnect()
 			activeDragConn = nil
 		end
-		if val.Parent then
-			val:Destroy()
-		end
-		activeDragVal = nil
-		activeDragTween = nil
 
-		return dragToken == myToken and completed
+		return dragToken == myToken and segDone
 	end
 
 	task.spawn(function()
-		local startBlock = math.max(currentBlock, MapBuilder.getContinuousBlockFromPosition(rootPart.Position))
+		local startBlock = math.max(currentBlock, MapBuilder.getBlockIndexFromPosition(rootPart.Position))
 		startBlock = math.clamp(startBlock, 0, blocksPerStage)
 
 		if not skipCountdown then
@@ -1363,14 +1328,14 @@ function ProtagonistAI.dragBlocks(
 			if not ok then
 				return
 			end
-			currentBlock = math.clamp(math.floor(segTarget), 0, blocksPerStage)
+			currentBlock = math.clamp(math.floor(segTarget + 0.5), 0, blocksPerStage)
 			MapBuilder.lightBlocksUpTo(currentBlock)
 			local hitSummit = (rawTarget >= blocksPerStage)
 			finishDrag(rawTarget - blocksPerStage, hitSummit)
 			return
 		end
 
-		-- VIP / skipCountdown drag: can smoothly span across multiple 1500-block sky stages!
+		-- VIP / skipCountdown drag: sequentially traverses each 1500-block sky stage on rails
 		local remaining = delta
 		local curStart = startBlock
 		while remaining > 0 and dragToken == myToken and activeCycle == 1 do
@@ -1403,7 +1368,6 @@ function ProtagonistAI.dragBlocks(
 					return
 				end
 
-				-- Stage wrap boundary: transition lighting cleanly to next sky stage & continue dragging overflow
 				local nextStage = currentStage + 1
 				currentStage = nextStage
 				currentBlock = 0
@@ -1412,7 +1376,6 @@ function ProtagonistAI.dragBlocks(
 					onStageChangeCallback(nextStage, false)
 				end
 
-				-- Move seamlessly across the virtual sky-stage boundary from summit to next stage base
 				if remaining > 0 then
 					task.wait(PHYS.DRAG_STAGE_WRAP_PAUSE_SEC)
 					if dragToken ~= myToken then
@@ -1425,7 +1388,7 @@ function ProtagonistAI.dragBlocks(
 					break
 				end
 			else
-				currentBlock = math.clamp(math.floor(reachedBlock), 0, blocksPerStage)
+				currentBlock = math.clamp(math.floor(reachedBlock + 0.5), 0, blocksPerStage)
 				MapBuilder.lightBlocksUpTo(currentBlock)
 				break
 			end
@@ -1435,7 +1398,7 @@ function ProtagonistAI.dragBlocks(
 	end)
 end
 
--- Kept for internal callers (e.g. CountdownComplete overflow forwarding): delegates to physical drag / roll
+-- Kept for internal callers (e.g. CountdownComplete overflow forwarding): delegates to On-Rails drag / roll
 function ProtagonistAI.pushBlocks(
 	delta: number,
 	donor: string?,
@@ -1447,14 +1410,14 @@ function ProtagonistAI.pushBlocks(
 	if delta > 0 then
 		ProtagonistAI.dragBlocks(delta, donor, {
 			skipCountdown = if options then options.skipCountdown else false,
-			duration = computeTransitionDuration(delta),
+			duration = computeOnRailsDuration(delta),
 		})
 	else
-		ProtagonistAI.applySabotageImpact(delta, donor, computeTransitionDuration(delta), 85)
+		ProtagonistAI.applySabotageImpact(delta, donor, computeOnRailsDuration(delta), 85)
 	end
 end
 
--- Real R15 Ragdoll + PlatformStand = true + VectorForce downhill roll (exinguishes LEDs in real time!)
+-- Real R15 Ragdoll + PlatformStand = true + Zero-Clamped On-Rails block-by-block tumbling
 function ProtagonistAI.applySabotageImpact(
 	blocksDelta: number,
 	donor: string?,
@@ -1484,36 +1447,37 @@ function ProtagonistAI.applySabotageImpact(
 	local myToken = ragdollToken
 	activeRagdollCleanupCb = onDone
 
+	local effectiveDrop = math.max(0, math.abs(blocksDelta))
 	local dropDur = math.clamp(
-		ragdollDuration or computeTransitionDuration(blocksDelta),
+		ragdollDuration or computeOnRailsDuration(effectiveDrop),
 		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.TRANSITION_MAX_DURATION or 4.0
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0
 	)
 	local scaledImpulse = (impulseSpeed or 80) * (MULT.KNOCKBACK_IMPULSE or 1.0)
 	local initialSpeed = math.clamp(scaledImpulse, 25, 260)
 	local totalMass = getTotalCharacterMass()
 
 	setRagdollEnabled(true)
-	rootPart.Anchored = false
 	SoundManager.playRagdollFall(rootPart.Position)
-
-	local rootAtt = ensurePhysicsAttachment()
-	if not rootAtt then
-		cancelActiveRagdoll()
-		return
-	end
-
-	local vf = Instance.new("VectorForce")
-	vf.Name = "BrainrotKnockbackForce"
-	vf.Attachment0 = rootAtt
-	vf.RelativeTo = Enum.ActuatorRelativeTo.World
-	vf.ApplyAtCenterOfMass = true
-	vf.Force = Vector3.zero
-	vf.Parent = rootPart
-	activeRagdollForce = vf
 
 	if activeCycle ~= 1 then
 		-- Cycle 2 BossArena physical VectorForce knockback & recover in place
+		rootPart.Anchored = false
+		local rootAtt = ensurePhysicsAttachment()
+		if not rootAtt then
+			cancelActiveRagdoll()
+			return
+		end
+
+		local vf = Instance.new("VectorForce")
+		vf.Name = "BrainrotKnockbackForce"
+		vf.Attachment0 = rootAtt
+		vf.RelativeTo = Enum.ActuatorRelativeTo.World
+		vf.ApplyAtCenterOfMass = true
+		vf.Force = Vector3.zero
+		vf.Parent = rootPart
+		activeRagdollForce = vf
+
 		local knockDir = -rootPart.CFrame.LookVector
 		rootPart.AssemblyLinearVelocity = knockDir * initialSpeed + Vector3.new(0, PHYS.RAGDOLL_UPWARD_POP, 0)
 		rootPart.AssemblyAngularVelocity = Vector3.new(math.random(-10, 10), math.random(-6, 6), math.random(-10, 10))
@@ -1548,25 +1512,18 @@ function ProtagonistAI.applySabotageImpact(
 		return
 	end
 
-	-- Cycle 1 Helical Downhill Ragdoll Roll
+	-- Cycle 1 Hard Zero-Point Clamp (IMPOSSIBLE to regress < 0 on Stage 1)
 	local blocksPerStage = GameConfig.CYCLE1_TOTAL_BLOCKS
 	local totalStages = GameConfig.CYCLE1_STAGES
-	local effectiveDrop = math.max(1, math.abs(blocksDelta))
+	local currentGlobal = (currentStage - 1) * blocksPerStage + math.max(0, currentBlock)
+	local targetGlobal = math.max(0, currentGlobal - effectiveDrop)
+	local targetStage = math.clamp(math.floor(targetGlobal / blocksPerStage) + 1, 1, totalStages)
+	local targetBlock = math.max(0, targetGlobal % blocksPerStage)
 
-	local totalGlobal = math.max(0, (currentStage - 1) * blocksPerStage + currentBlock - effectiveDrop)
-	local targetStage = math.clamp(math.floor(totalGlobal / blocksPerStage) + 1, 1, totalStages)
-	local targetBlock = totalGlobal % blocksPerStage
-
-	local startCF = MapBuilder.getCFrameForBlock(currentBlock)
-	local avgNeededSpeed = (effectiveDrop * GameConfig.BLOCK_STEP_DEPTH) / math.max(0.5, dropDur)
-	local launchSpeed = math.clamp(avgNeededSpeed * 1.05, PHYS.RAGDOLL_MIN_SPEED, math.min(initialSpeed, PHYS.RAGDOLL_MAX_SPEED))
-	rootPart.AssemblyLinearVelocity = -startCF.LookVector * launchSpeed + Vector3.new(0, PHYS.RAGDOLL_UPWARD_POP, 0)
-	rootPart.AssemblyAngularVelocity = startCF.RightVector * PHYS.RAGDOLL_SPIN_SPEED + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
-
-	local startTime = os.clock()
-	local targetEndTime = startTime + dropDur
-	local hardDeadline = startTime + dropDur + PHYS.RAGDOLL_HARD_DEADLINE_GRACE_SEC
-	local reachedBottomHoldUntil = 0
+	-- Anchor root & drive tumbling strictly block-by-block along spiral curve (ZERO void falls!)
+	rootPart.Anchored = true
+	rootPart.AssemblyLinearVelocity = Vector3.zero
+	rootPart.AssemblyAngularVelocity = Vector3.zero
 
 	local function finishCycle1Ragdoll()
 		if ragdollToken ~= myToken then
@@ -1579,20 +1536,19 @@ function ProtagonistAI.applySabotageImpact(
 			activeRagdollConn:Disconnect()
 			activeRagdollConn = nil
 		end
-		if activeRagdollForce then
-			activeRagdollForce:Destroy()
-			activeRagdollForce = nil
-		end
 		SoundManager.stopRagdollFall()
 
+		currentBlock = math.clamp(math.floor(targetBlock + 0.5), 0, blocksPerStage)
+		lastRecedeTime = os.clock()
+		MapBuilder.resetBlocksAheadOf(currentBlock)
+
 		if rootPart then
-			local finalCont = MapBuilder.getContinuousBlockFromPosition(rootPart.Position)
-			currentBlock = math.clamp(math.floor(finalCont + 0.25), 0, blocksPerStage)
-			lastRecedeTime = os.clock()
-			MapBuilder.resetBlocksAheadOf(currentBlock)
-			rootPart.AssemblyLinearVelocity *= PHYS.RAGDOLL_EXIT_VEL_DAMPING
+			local uprightCF = MapBuilder.getCFrameForBlock(currentBlock)
+			rootPart.CFrame = uprightCF
+			rootPart.AssemblyLinearVelocity = Vector3.zero
 			rootPart.AssemblyAngularVelocity = Vector3.zero
-			lastProgressPos = rootPart.Position
+			rootPart.Anchored = isTimeFrozen
+			lastProgressPos = uprightCF.Position
 			lastProgressTime = os.clock()
 		end
 
@@ -1603,96 +1559,113 @@ function ProtagonistAI.applySabotageImpact(
 		end
 	end
 
-	activeRagdollConn = RunService.Heartbeat:Connect(function()
-		if ragdollToken ~= myToken or not rootPart or not activeRagdollForce or activeCycle ~= 1 then
-			return
+	local function runRollbackSegment(fromBlock: number, toBlock: number, segDuration: number): boolean
+		if ragdollToken ~= myToken or activeCycle ~= 1 or not rootPart then
+			return false
 		end
 
-		local now = os.clock()
-		local actualContBlock = MapBuilder.getContinuousBlockFromPosition(rootPart.Position)
+		local startIdx = math.clamp(math.floor(fromBlock + 0.5), 0, blocksPerStage)
+		local endIdx = math.clamp(math.floor(toBlock + 0.5), 0, startIdx)
+		local blockCount = startIdx - endIdx
 
-		-- Real-time LED extinguishing while rolling downhill!
-		local floorBlock = math.clamp(math.floor(actualContBlock + 0.25), 0, blocksPerStage)
-		if floorBlock < currentBlock then
-			currentBlock = floorBlock
-			lastRecedeTime = now
-			MapBuilder.resetBlocksAheadOf(currentBlock)
-			SoundManager.playStepDown(rootPart.Position)
+		-- Edge case: already at Block 0 of Stage 1 (Zero-Point Clamp hit!) -> brief tumble stagger at 0
+		local dur = if blockCount <= 0 then 0.85 else math.max(0.35, segDuration)
+		local visualSpeed = math.clamp((math.max(1, blockCount) * GameConfig.BLOCK_STEP_DEPTH) / dur, 42, 160)
+		local spinSpeed = PHYS.RAGDOLL_SPIN_SPEED or 12.0
+		local elapsed = 0
+		local segDone = false
+
+		if activeRagdollConn then
+			activeRagdollConn:Disconnect()
+		end
+		activeRagdollConn = RunService.Heartbeat:Connect(function(dt: number)
+			if ragdollToken ~= myToken or not rootPart then
+				segDone = true
+				return
+			end
+
+			elapsed = math.min(dur, elapsed + dt)
+			local alpha = elapsed / dur
+			local exactBlock = math.max(0, startIdx - blockCount * alpha)
+			local railCF: CFrame
+
+			if blockCount <= 0 then
+				railCF = MapBuilder.getCFrameForBlock(startIdx)
+			else
+				local idxA = math.clamp(math.ceil(exactBlock), 0, blocksPerStage)
+				local idxB = math.clamp(idxA - 1, 0, blocksPerStage)
+				local frac = idxA - exactBlock
+				railCF = MapBuilder.getCFrameForBlock(idxA):Lerp(MapBuilder.getCFrameForBlock(idxB), frac)
+			end
+
+			local tumbleAngle = elapsed * spinSpeed
+			local bounceY = math.abs(math.sin(tumbleAngle * 0.85)) * 1.15
+			rootPart.CFrame = railCF * CFrame.new(0, bounceY, 0) * CFrame.Angles(-tumbleAngle, 0, math.sin(tumbleAngle * 0.65) * 0.45)
+			rootPart.AssemblyLinearVelocity = -railCF.LookVector * visualSpeed
+
+			local loweredBlock = math.clamp(math.floor(exactBlock + 0.25), 0, blocksPerStage)
+			if loweredBlock < currentBlock then
+				currentBlock = loweredBlock
+				lastRecedeTime = os.clock()
+				MapBuilder.resetBlocksAheadOf(currentBlock)
+				SoundManager.playStepDown(railCF.Position)
+			end
+
+			if onStep then
+				onStep(exactBlock, railCF.Position)
+			end
+
+			if elapsed >= dur then
+				segDone = true
+			end
+		end)
+
+		while not segDone and ragdollToken == myToken do
+			task.wait(0.02)
 		end
 
-		if onStep then
-			onStep(actualContBlock, rootPart.Position)
+		if activeRagdollConn then
+			activeRagdollConn:Disconnect()
+			activeRagdollConn = nil
 		end
 
-		-- Regress across lower sky stage boundary if push crosses 0
-		if currentStage > targetStage and actualContBlock <= 2.5 then
+		return ragdollToken == myToken and segDone
+	end
+
+	task.spawn(function()
+		local totalSpan = math.max(1, currentGlobal - targetGlobal)
+
+		while currentStage > targetStage and ragdollToken == myToken and activeCycle == 1 do
+			local dropInStage = math.max(0, currentBlock)
+			local segDur = math.max(0.45, dropDur * (dropInStage / totalSpan))
+			if not runRollbackSegment(currentBlock, 0, segDur) then
+				return
+			end
+
 			local lowerStage = currentStage - 1
 			currentStage = lowerStage
-			currentBlock = blocksPerStage - 2
-			targetEndTime = math.max(targetEndTime, now + PHYS.RAGDOLL_WRAP_TARGET_EXTEND_SEC)
-			hardDeadline = math.max(hardDeadline, now + PHYS.RAGDOLL_WRAP_DEADLINE_EXTEND_SEC)
+			currentBlock = blocksPerStage
 			if onStageChangeCallback then
 				onStageChangeCallback(lowerStage, false)
 			end
-			MapBuilder.lightBlocksUpTo(blocksPerStage - 2)
-			local wrapCF = MapBuilder.getCFrameForBlock(blocksPerStage - 2)
-			local prevAng = rootPart.AssemblyAngularVelocity
-			npcModel:PivotTo(wrapCF)
-			rootPart.AssemblyLinearVelocity = -wrapCF.LookVector * math.max(initialSpeed, 220) + Vector3.new(0, 6, 0)
-			rootPart.AssemblyAngularVelocity = prevAng
+			MapBuilder.lightBlocksUpTo(blocksPerStage)
+			teleportRootToCFrame(MapBuilder.getCFrameForBlock(blocksPerStage))
+		end
+
+		if ragdollToken ~= myToken or activeCycle ~= 1 then
 			return
 		end
 
-		-- Check arrival at target block (or safety deadline)
-		local arrivedAtTarget = (currentStage == targetStage and actualContBlock <= targetBlock + PHYS.RAGDOLL_ARRIVAL_TOLERANCE_BLOCKS)
-		if arrivedAtTarget then
-			if targetBlock == 0 and now < targetEndTime - 0.15 and reachedBottomHoldUntil == 0 then
-				reachedBottomHoldUntil = math.min(targetEndTime, now + 0.35)
-			end
-			if reachedBottomHoldUntil == 0 or now >= reachedBottomHoldUntil then
-				finishCycle1Ragdoll()
-				return
-			end
-		elseif now >= hardDeadline then
-			finishCycle1Ragdoll()
+		local finalSpan = math.max(0, currentBlock - targetBlock)
+		local finalDur = if currentStage == targetStage and finalSpan == 0
+			then 0.85
+			else math.max(0.55, dropDur * (finalSpan / totalSpan))
+
+		if not runRollbackSegment(currentBlock, targetBlock, finalDur) then
 			return
 		end
 
-		local trackCF = MapBuilder.getCFrameForBlock(actualContBlock)
-		local downhillDir = (-trackCF.LookVector - Vector3.new(0, 0.08, 0)).Unit
-		local vel = rootPart.AssemblyLinearVelocity
-		local curDownhillSpeed = vel:Dot(downhillDir)
-
-		local remainingBlocks = if currentStage > targetStage
-			then (currentStage - targetStage - 1) * blocksPerStage + actualContBlock + (blocksPerStage - targetBlock)
-			else math.max(0, actualContBlock - targetBlock)
-
-		local timeRem = math.max(0.16, targetEndTime - now)
-		local neededSpeed = (remainingBlocks * GameConfig.BLOCK_STEP_DEPTH) / timeRem
-		local desiredSpeed = if arrivedAtTarget then 0 else math.clamp(neededSpeed, PHYS.RAGDOLL_MIN_SPEED, PHYS.RAGDOLL_MAX_SPEED)
-
-		local downhillForce = downhillDir * ((desiredSpeed - curDownhillSpeed) * totalMass * PHYS.RAGDOLL_DOWNHILL_GAIN)
-
-		-- Radial centering inside the 24-stud wide spiral ribbon around turns
-		local toCenter = trackCF.Position - rootPart.Position
-		local radialErr = toCenter:Dot(trackCF.RightVector)
-		local radialVel = vel:Dot(trackCF.RightVector)
-		local centerForce = trackCF.RightVector * (radialErr * totalMass * PHYS.RAGDOLL_CENTER_SPRING - radialVel * totalMass * PHYS.RAGDOLL_CENTER_DAMPING)
-
-		-- Vertical floor & guardrail height envelope
-		local dy = trackCF.Position.Y - rootPart.Position.Y
-		local vertForce = Vector3.zero
-		if dy > 1.5 then
-			vertForce = Vector3.new(0, dy * totalMass * PHYS.RAGDOLL_FLOOR_LIFT_GAIN, 0)
-		elseif dy < -4.5 then
-			vertForce = Vector3.new(0, dy * totalMass * PHYS.RAGDOLL_CEILING_HOLD_GAIN, 0)
-		end
-
-		activeRagdollForce.Force = downhillForce + centerForce + vertForce
-
-		if remainingBlocks > 2 and rootPart.AssemblyAngularVelocity.Magnitude < 8 then
-			rootPart.AssemblyAngularVelocity = trackCF.RightVector * PHYS.RAGDOLL_SPIN_SPEED + Vector3.new(0, math.sin(now * 9) * 4, 0)
-		end
+		finishCycle1Ragdoll()
 	end)
 end
 

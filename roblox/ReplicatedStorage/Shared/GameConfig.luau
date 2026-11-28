@@ -93,6 +93,8 @@ GameConfig.PHYSICS = {
 	TRANSITION_MIN_DURATION = 1.5,
 	TRANSITION_MAX_DURATION = 4.0,
 	RAGDOLL_RECOVER_IDLE_SEC = 0.30,
+	ON_RAILS_SEC_PER_BLOCK = 0.04,
+	ON_RAILS_MAX_SEGMENT_SEC = 5.0,
 
 	-- Arrastamento físico rampa acima (LinearVelocity + AlignOrientation)
 	DRAG_MAX_FORCE = 1e6,

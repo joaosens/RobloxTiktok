@@ -24,7 +24,7 @@ end
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
 local MapBuilder = require(ServerScriptService:WaitForChild("MapBuilder"))
 local SkyManager = require(ServerScriptService:WaitForChild("SkyManager"))
-local SoundManager = require(ServerScriptService:WaitForChild("SoundManager"))
+local SoundManager = require(ReplicatedStorage:WaitForChild("SoundManager"))
 local ProtagonistAI = require(ServerScriptService:WaitForChild("ProtagonistAI"))
 local EffectsManager = require(ServerScriptService:WaitForChild("EffectsManager"))
 local MiddlewareClient = require(ServerScriptService:WaitForChild("MiddlewareClient"))

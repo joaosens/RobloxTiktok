@@ -7,7 +7,9 @@ local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local MapBuilder = require(script.Parent:WaitForChild("MapBuilder"))
 local ProtagonistAI = require(script.Parent:WaitForChild("ProtagonistAI"))
 local SkyManager = require(script.Parent:WaitForChild("SkyManager"))
-local SoundManager = require(script.Parent:WaitForChild("SoundManager"))
+local SoundManager = require(ReplicatedStorage:WaitForChild("SoundManager"))
+
+local brainrot3DFolder = ReplicatedStorage:WaitForChild("Brainrot3D")
 
 local PHYS = GameConfig.PHYSICS
 local MULT = GameConfig.MULTIPLIERS
@@ -38,11 +40,28 @@ local function scaleHpDelta(rawHp: number): number
 	return math.round(rawHp * (MULT.HP or 1.0))
 end
 
+local function computeClampedSabotageSteps(telemetry: { [string]: any }, rawStepsDelta: number): number
+	local dropAbs = math.abs(rawStepsDelta)
+	if telemetry.cycle ~= 1 then
+		return -dropAbs
+	end
+	local currentBlock = math.max(0, tonumber(telemetry.currentBlock) or 0)
+	local stageNum = math.max(1, tonumber(telemetry.stage) or 1)
+	if stageNum == 1 then
+		local novoPasso = math.max(0, currentBlock - dropAbs)
+		return -(currentBlock - novoPasso)
+	end
+	local currentGlobal = (stageNum - 1) * GameConfig.CYCLE1_TOTAL_BLOCKS + currentBlock
+	local targetGlobal = math.max(0, currentGlobal - dropAbs)
+	return -(currentGlobal - targetGlobal)
+end
+
 local function computeEventDuration(stepsDelta: number): number
+	local blocks = math.max(1, math.abs(stepsDelta))
 	return math.clamp(
-		math.abs(stepsDelta) * (PHYS.TRANSITION_TIME_PER_BLOCK or 0.05),
+		blocks * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.04),
 		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.TRANSITION_MAX_DURATION or 4.0
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0
 	)
 end
 
@@ -528,7 +547,7 @@ local function spawnBrainrotActor(
 	spawnCFrame: CFrame,
 	stepsDelta: number
 ): (Model, BasePart)
-	local modelFolder = ReplicatedStorage:FindFirstChild("Brainrot3D")
+	local modelFolder = brainrot3DFolder or ReplicatedStorage:WaitForChild("Brainrot3D")
 	local modelName = tostring(entry.modelName or "")
 	local template = if modelFolder and modelName ~= "" then findBrainrotTemplate(modelFolder, modelName) else nil
 
@@ -717,10 +736,11 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 			end
 
 			if telemetry.cycle == 1 then
+				local clampedDelta = computeClampedSabotageSteps(telemetry, stepsDelta)
 				ProtagonistAI.applySabotageImpact(
-					stepsDelta,
+					clampedDelta,
 					action.user,
-					computeEventDuration(stepsDelta),
+					computeEventDuration(clampedDelta),
 					entry.impulseSpeed or 160,
 					function(floatBlock: number)
 						if actorModel.Parent then
@@ -898,10 +918,11 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			end
 
 			if telemetry.cycle == 1 then
+				local clampedDelta = computeClampedSabotageSteps(telemetry, stepsDelta)
 				ProtagonistAI.applySabotageImpact(
-					stepsDelta,
+					clampedDelta,
 					action.user,
-					computeEventDuration(stepsDelta),
+					computeEventDuration(clampedDelta),
 					entry.impulseSpeed or 75,
 					function(floatBlock: number)
 						if actorModel.Parent then
