@@ -1,3 +1,5 @@
+import { ENV } from "../config/env.js";
+
 const PROFANITY_LIST = [
   "porra",
   "caralho",
@@ -27,9 +29,9 @@ const PROFANITY_LIST = [
   "cunt",
 ];
 
-const MAX_USERNAME_LEN = 15;
-const TTS_TIMEOUT_MS = 3000;
-const MAX_TTS_PENDING_QUEUE = 15;
+const MAX_USERNAME_LEN = ENV.TTS_MAX_USERNAME_LEN;
+const TTS_TIMEOUT_MS = ENV.TTS_TIMEOUT_MS;
+const MAX_TTS_PENDING_QUEUE = ENV.TTS_MAX_QUEUE_SIZE;
 
 /**
  * Strips spam characters and caps usernames at 15 characters (PLAN.md §3).
@@ -127,7 +129,7 @@ async function runSingleSynthesis(text: string): Promise<string | null> {
     return null;
   }
 
-  const voice = process.env.TTS_VOICE || "pt-BR-AntonioNeural";
+  const voice = process.env.TTS_VOICE || ENV.TTS_VOICE;
   const format =
     mod.OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3 ??
     "audio-24khz-48kbitrate-mono-mp3";
@@ -258,7 +260,7 @@ async function runTtsWorker(): Promise<void> {
  * bounded backlog and deterministic resource cleanup on timeout/error.
  */
 export async function synthesizeTts(text: string): Promise<string | null> {
-  if (process.env.TTS_ENABLED === "false") {
+  if (process.env.TTS_ENABLED === "false" || (!process.env.TTS_ENABLED && !ENV.TTS_ENABLED)) {
     return null;
   }
 

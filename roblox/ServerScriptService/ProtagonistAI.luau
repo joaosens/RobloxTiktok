@@ -10,6 +10,9 @@ local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 local MapBuilder = require(script.Parent:WaitForChild("MapBuilder"))
 local SoundManager = require(script.Parent:WaitForChild("SoundManager"))
 
+local PHYS = GameConfig.PHYSICS
+local MULT = GameConfig.MULTIPLIERS
+
 local ProtagonistAI = {}
 
 local npcModel: Model
@@ -68,9 +71,9 @@ local lastProgressPos = Vector3.zero
 local lastProgressTime = os.clock()
 local lastRecedeTime = 0
 
-local SPIRAL_LOOKAHEAD_BLOCKS = 3.2
-local CYCLE1_MOVE_TICK = 0.08
-local RECEDE_HYSTERESIS_BLOCKS = 0.85
+local SPIRAL_LOOKAHEAD_BLOCKS = PHYS.SPIRAL_LOOKAHEAD_BLOCKS
+local CYCLE1_MOVE_TICK = PHYS.CYCLE1_MOVE_TICK
+local RECEDE_HYSTERESIS_BLOCKS = PHYS.RECEDE_HYSTERESIS_BLOCKS
 
 local function getBroadcastEvent(): RemoteEvent?
 	local remotes = ReplicatedStorage:FindFirstChild("BrainrotRemotes")
@@ -171,7 +174,7 @@ local function updateAnimationState()
 			if not runTrack.IsPlaying then
 				runTrack:Play(0.08)
 			end
-			runTrack:AdjustSpeed(2.8)
+			runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED)
 		end
 		return
 	end
@@ -267,10 +270,10 @@ local function setupRagdollRig()
 				socket.Attachment0 = att0
 				socket.Attachment1 = att1
 				socket.LimitsEnabled = true
-				socket.UpperAngle = 55
+				socket.UpperAngle = PHYS.RAGDOLL_UPPER_ANGLE
 				socket.TwistLimitsEnabled = true
-				socket.TwistLowerAngle = -35
-				socket.TwistUpperAngle = 35
+				socket.TwistLowerAngle = -PHYS.RAGDOLL_TWIST_ANGLE
+				socket.TwistUpperAngle = PHYS.RAGDOLL_TWIST_ANGLE
 				socket.Enabled = false
 				socket.Parent = desc.Part0
 
@@ -538,7 +541,7 @@ local function spawnRealAvatar(spawnCFrame: CFrame)
 	humanoid.MaxHealth = GameConfig.PROTAGONIST_MAX_HP
 	humanoid.Health = GameConfig.PROTAGONIST_MAX_HP
 	humanoid.WalkSpeed = GameConfig.BASE_WALK_SPEED
-	humanoid.JumpPower = 55
+	humanoid.JumpPower = PHYS.JUMP_POWER
 	humanoid.BreakJointsOnDeath = false
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 
@@ -749,7 +752,7 @@ local function syncCycle1BlockProgress()
 	if activeCycle ~= 1 or not rootPart or isFinishCountdownActive or isTimeFrozen or isBeingDragged then
 		return
 	end
-	if os.clock() - lastRecedeTime < 0.2 then
+	if os.clock() - lastRecedeTime < PHYS.RECEDE_COOLDOWN_SEC then
 		return
 	end
 
@@ -778,7 +781,7 @@ local function handlePlateTouched(blockIndex: number)
 	if activeCycle ~= 1 or isTimeFrozen or isFinishCountdownActive or isRagdolled or isBeingDragged or not rootPart then
 		return
 	end
-	if os.clock() - lastRecedeTime < 0.25 then
+	if os.clock() - lastRecedeTime < PHYS.PLATE_TOUCH_COOLDOWN_SEC then
 		return
 	end
 
@@ -1056,7 +1059,7 @@ function ProtagonistAI.dragBlocks(
 	local skipCountdown = options ~= nil and options.skipCountdown == true
 	local blocksPerStage = GameConfig.CYCLE1_TOTAL_BLOCKS
 	local totalStages = GameConfig.CYCLE1_STAGES
-	local totalDuration = math.clamp((options and options.duration) or (0.85 + delta * 0.0018), 0.75, 4.2)
+	local totalDuration = math.clamp((options and options.duration) or (0.85 + delta * 0.0018), PHYS.DRAG_MIN_DURATION, PHYS.DRAG_MAX_DURATION)
 
 	if skipCountdown and isFinishCountdownActive then
 		isFinishCountdownActive = false
@@ -1100,7 +1103,7 @@ function ProtagonistAI.dragBlocks(
 	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
 	lv.RelativeTo = Enum.ActuatorRelativeTo.World
 	lv.ForceLimitMode = Enum.ForceLimitMode.Magnitude
-	lv.MaxForce = 1e6
+	lv.MaxForce = PHYS.DRAG_MAX_FORCE
 	lv.VectorVelocity = Vector3.zero
 	lv.Parent = rootPart
 	activeDragLinearVel = lv
@@ -1110,8 +1113,8 @@ function ProtagonistAI.dragBlocks(
 	ao.Attachment0 = rootAtt
 	ao.Mode = Enum.OrientationAlignmentMode.OneAttachment
 	ao.RigidityEnabled = false
-	ao.MaxTorque = 1e6
-	ao.Responsiveness = 75
+	ao.MaxTorque = PHYS.DRAG_ALIGN_MAX_TORQUE
+	ao.Responsiveness = PHYS.DRAG_ALIGN_RESPONSIVENESS
 	ao.CFrame = rootPart.CFrame
 	ao.Parent = rootPart
 	activeDragAlignOrient = ao
@@ -1202,10 +1205,10 @@ function ProtagonistAI.dragBlocks(
 			end
 			local curFloat = val.Value
 			local desiredCF = MapBuilder.getCFrameForBlock(curFloat)
-			local liftPos = desiredCF.Position + Vector3.new(0, 0.25, 0)
-			local vel = (liftPos - rootPart.Position) * 18
-			if vel.Magnitude > 1400 then
-				vel = vel.Unit * 1400
+			local liftPos = desiredCF.Position + Vector3.new(0, PHYS.DRAG_LIFT_OFFSET_Y, 0)
+			local vel = (liftPos - rootPart.Position) * PHYS.DRAG_GAIN
+			if vel.Magnitude > PHYS.DRAG_MAX_VELOCITY then
+				vel = vel.Unit * PHYS.DRAG_MAX_VELOCITY
 			end
 			activeDragLinearVel.VectorVelocity = vel
 			activeDragAlignOrient.CFrame = desiredCF
@@ -1306,7 +1309,7 @@ function ProtagonistAI.dragBlocks(
 
 				-- Move seamlessly across the virtual sky-stage boundary from summit to next stage base
 				if remaining > 0 then
-					task.wait(0.22)
+					task.wait(PHYS.DRAG_STAGE_WRAP_PAUSE_SEC)
 					if dragToken ~= myToken then
 						return
 					end
@@ -1377,7 +1380,8 @@ function ProtagonistAI.applySabotageImpact(
 	activeRagdollCleanupCb = onDone
 
 	local dropDur = math.clamp(ragdollDuration or 1.4, 0.65, 3.6)
-	local initialSpeed = math.clamp(impulseSpeed or 80, 40, 175)
+	local scaledImpulse = (impulseSpeed or 80) * (MULT.KNOCKBACK_IMPULSE or 1.0)
+	local initialSpeed = math.clamp(scaledImpulse, 25, 260)
 	local totalMass = getTotalCharacterMass()
 
 	setRagdollEnabled(true)
@@ -1402,7 +1406,7 @@ function ProtagonistAI.applySabotageImpact(
 	if activeCycle ~= 1 then
 		-- Cycle 2 BossArena physical VectorForce knockback & recover in place
 		local knockDir = -rootPart.CFrame.LookVector
-		rootPart.AssemblyLinearVelocity = knockDir * initialSpeed + Vector3.new(0, 18, 0)
+		rootPart.AssemblyLinearVelocity = knockDir * initialSpeed + Vector3.new(0, PHYS.RAGDOLL_UPWARD_POP, 0)
 		rootPart.AssemblyAngularVelocity = Vector3.new(math.random(-10, 10), math.random(-6, 6), math.random(-10, 10))
 		vf.Force = knockDir * (totalMass * initialSpeed * 2.2) + Vector3.new(0, totalMass * 12, 0)
 
@@ -1445,12 +1449,12 @@ function ProtagonistAI.applySabotageImpact(
 	local targetBlock = totalGlobal % blocksPerStage
 
 	local startCF = MapBuilder.getCFrameForBlock(currentBlock)
-	rootPart.AssemblyLinearVelocity = -startCF.LookVector * initialSpeed + Vector3.new(0, 18, 0)
-	rootPart.AssemblyAngularVelocity = startCF.RightVector * 14 + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
+	rootPart.AssemblyLinearVelocity = -startCF.LookVector * initialSpeed + Vector3.new(0, PHYS.RAGDOLL_UPWARD_POP, 0)
+	rootPart.AssemblyAngularVelocity = startCF.RightVector * PHYS.RAGDOLL_SPIN_SPEED + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
 
 	local startTime = os.clock()
 	local targetEndTime = startTime + dropDur
-	local hardDeadline = startTime + dropDur + 0.75
+	local hardDeadline = startTime + dropDur + PHYS.RAGDOLL_HARD_DEADLINE_GRACE_SEC
 	local reachedBottomHoldUntil = 0
 
 	local function finishCycle1Ragdoll()
@@ -1475,7 +1479,7 @@ function ProtagonistAI.applySabotageImpact(
 			currentBlock = math.clamp(math.floor(finalCont + 0.25), 0, blocksPerStage)
 			lastRecedeTime = os.clock()
 			MapBuilder.resetBlocksAheadOf(currentBlock)
-			rootPart.AssemblyLinearVelocity *= 0.12
+			rootPart.AssemblyLinearVelocity *= PHYS.RAGDOLL_EXIT_VEL_DAMPING
 			rootPart.AssemblyAngularVelocity = Vector3.zero
 			lastProgressPos = rootPart.Position
 			lastProgressTime = os.clock()
@@ -1519,8 +1523,8 @@ function ProtagonistAI.applySabotageImpact(
 			local lowerStage = currentStage - 1
 			currentStage = lowerStage
 			currentBlock = blocksPerStage - 2
-			targetEndTime = math.max(targetEndTime, now + 0.9)
-			hardDeadline = math.max(hardDeadline, now + 1.4)
+			targetEndTime = math.max(targetEndTime, now + PHYS.RAGDOLL_WRAP_TARGET_EXTEND_SEC)
+			hardDeadline = math.max(hardDeadline, now + PHYS.RAGDOLL_WRAP_DEADLINE_EXTEND_SEC)
 			if onStageChangeCallback then
 				onStageChangeCallback(lowerStage, false)
 			end
@@ -1534,7 +1538,7 @@ function ProtagonistAI.applySabotageImpact(
 		end
 
 		-- Check arrival at target block (or safety deadline)
-		local arrivedAtTarget = (currentStage == targetStage and actualContBlock <= targetBlock + 1.5)
+		local arrivedAtTarget = (currentStage == targetStage and actualContBlock <= targetBlock + PHYS.RAGDOLL_ARRIVAL_TOLERANCE_BLOCKS)
 		if arrivedAtTarget then
 			if targetBlock == 0 and now < targetEndTime - 0.15 and reachedBottomHoldUntil == 0 then
 				reachedBottomHoldUntil = math.min(targetEndTime, now + 0.35)
@@ -1559,29 +1563,29 @@ function ProtagonistAI.applySabotageImpact(
 
 		local timeRem = math.max(0.16, targetEndTime - now)
 		local neededSpeed = (remainingBlocks * GameConfig.BLOCK_STEP_DEPTH) / timeRem
-		local desiredSpeed = if arrivedAtTarget then 0 else math.clamp(neededSpeed, 38, 950)
+		local desiredSpeed = if arrivedAtTarget then 0 else math.clamp(neededSpeed, PHYS.RAGDOLL_MIN_SPEED, PHYS.RAGDOLL_MAX_SPEED)
 
-		local downhillForce = downhillDir * ((desiredSpeed - curDownhillSpeed) * totalMass * 9.0)
+		local downhillForce = downhillDir * ((desiredSpeed - curDownhillSpeed) * totalMass * PHYS.RAGDOLL_DOWNHILL_GAIN)
 
 		-- Radial centering inside the 24-stud wide spiral ribbon around turns
 		local toCenter = trackCF.Position - rootPart.Position
 		local radialErr = toCenter:Dot(trackCF.RightVector)
 		local radialVel = vel:Dot(trackCF.RightVector)
-		local centerForce = trackCF.RightVector * (radialErr * totalMass * 32.0 - radialVel * totalMass * 6.5)
+		local centerForce = trackCF.RightVector * (radialErr * totalMass * PHYS.RAGDOLL_CENTER_SPRING - radialVel * totalMass * PHYS.RAGDOLL_CENTER_DAMPING)
 
 		-- Vertical floor & guardrail height envelope
 		local dy = trackCF.Position.Y - rootPart.Position.Y
 		local vertForce = Vector3.zero
 		if dy > 1.5 then
-			vertForce = Vector3.new(0, dy * totalMass * 65.0, 0)
+			vertForce = Vector3.new(0, dy * totalMass * PHYS.RAGDOLL_FLOOR_LIFT_GAIN, 0)
 		elseif dy < -4.5 then
-			vertForce = Vector3.new(0, dy * totalMass * 35.0, 0)
+			vertForce = Vector3.new(0, dy * totalMass * PHYS.RAGDOLL_CEILING_HOLD_GAIN, 0)
 		end
 
 		activeRagdollForce.Force = downhillForce + centerForce + vertForce
 
 		if remainingBlocks > 2 and rootPart.AssemblyAngularVelocity.Magnitude < 8 then
-			rootPart.AssemblyAngularVelocity = trackCF.RightVector * 14 + Vector3.new(0, math.sin(now * 9) * 4, 0)
+			rootPart.AssemblyAngularVelocity = trackCF.RightVector * PHYS.RAGDOLL_SPIN_SPEED + Vector3.new(0, math.sin(now * 9) * 4, 0)
 		end
 	end)
 end
@@ -1619,7 +1623,7 @@ function ProtagonistAI.heal(amount: number, grantShield: boolean?)
 		local ff = Instance.new("ForceField")
 		ff.Visible = true
 		ff.Parent = rootPart
-		Debris:AddItem(ff, 6)
+		Debris:AddItem(ff, PHYS.SHIELD_DURATION_SEC)
 	end
 end
 

@@ -18,6 +18,10 @@ export interface QueueManagerOptions {
   maxPollBatch?: number;
   maxVipOverlayQueueSize?: number;
   vipTtlMs?: number;
+  stepMultiplierHelp?: number;
+  stepMultiplierSabotage?: number;
+  hpMultiplier?: number;
+  cheapGiftMaxComboStack?: number;
 }
 
 const DEFAULT_MAX_ROBLOX_QUEUE_SIZE = 100;
@@ -25,6 +29,9 @@ const DEFAULT_ACTION_TTL_MS = 30_000;
 const DEFAULT_MAX_POLL_BATCH = 20;
 const DEFAULT_MAX_VIP_OVERLAY_QUEUE_SIZE = 15;
 const DEFAULT_VIP_TTL_MS = 60_000;
+const DEFAULT_STEP_MULTIPLIER = 1.0;
+const DEFAULT_HP_MULTIPLIER = 1.0;
+const DEFAULT_CHEAP_GIFT_MAX_COMBO_STACK = 5;
 
 export class QueueManager {
   private robloxQueue: RobloxAction[] = [];
@@ -37,6 +44,10 @@ export class QueueManager {
   private readonly maxPollBatch: number;
   private readonly maxVipOverlayQueueSize: number;
   private readonly vipTtlMs: number;
+  private readonly stepMultiplierHelp: number;
+  private readonly stepMultiplierSabotage: number;
+  private readonly hpMultiplier: number;
+  private readonly cheapGiftMaxComboStack: number;
 
   public gameState: GameStateSnapshot = {
     cycle: 1,
@@ -72,6 +83,19 @@ export class QueueManager {
       options.maxVipOverlayQueueSize ?? DEFAULT_MAX_VIP_OVERLAY_QUEUE_SIZE
     );
     this.vipTtlMs = Math.max(10, options.vipTtlMs ?? DEFAULT_VIP_TTL_MS);
+    this.stepMultiplierHelp = Math.max(
+      0.05,
+      options.stepMultiplierHelp ?? DEFAULT_STEP_MULTIPLIER
+    );
+    this.stepMultiplierSabotage = Math.max(
+      0.05,
+      options.stepMultiplierSabotage ?? DEFAULT_STEP_MULTIPLIER
+    );
+    this.hpMultiplier = Math.max(0.05, options.hpMultiplier ?? DEFAULT_HP_MULTIPLIER);
+    this.cheapGiftMaxComboStack = Math.max(
+      1,
+      Math.floor(options.cheapGiftMaxComboStack ?? DEFAULT_CHEAP_GIFT_MAX_COMBO_STACK)
+    );
   }
 
   private safeBroadcast(message: OverlayWsMessage): void {
@@ -200,6 +224,13 @@ export class QueueManager {
       event.displayName || event.user
     );
 
+    const stepMult =
+      gift.alignment === "help"
+        ? this.stepMultiplierHelp
+        : this.stepMultiplierSabotage;
+    const stack =
+      gift.tier === "cheap" ? Math.min(count, this.cheapGiftMaxComboStack) : 1;
+
     const action: RobloxAction = {
       id: crypto.randomUUID(),
       action: gift.action,
@@ -208,8 +239,8 @@ export class QueueManager {
       giftLabel: gift.label,
       tier: gift.tier,
       alignment: gift.alignment,
-      blocksDelta: gift.blocksDelta * (gift.tier === "cheap" ? Math.min(count, 5) : 1),
-      hpDelta: gift.hpDelta * (gift.tier === "cheap" ? Math.min(count, 5) : 1),
+      blocksDelta: Math.round(gift.blocksDelta * stack * stepMult),
+      hpDelta: Math.round(gift.hpDelta * stack * this.hpMultiplier),
       timeFreezeMs: gift.timeFreezeMs,
       priority: gift.tier === "expensive" ? 10 : 1,
       count,

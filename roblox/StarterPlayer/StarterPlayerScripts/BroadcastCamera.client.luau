@@ -5,6 +5,8 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
+local CAM = GameConfig.CAMERA
+
 local remotes = ReplicatedStorage:WaitForChild("BrainrotRemotes")
 local broadcastEvent = remotes:WaitForChild("BroadcastEvent") :: RemoteEvent
 
@@ -12,8 +14,6 @@ local shakeIntensity = 0
 local zoomBonus = 0
 local countdownZoomBonus = 0
 local cameraInitialized = false
-
-local SPIRAL_ZONE_MAX_RADIUS = 480
 
 -- High-impact 12s Summit Countdown HUD (9:16 TikTok OBS friendly)
 local localPlayer = Players.LocalPlayer
@@ -124,8 +124,8 @@ broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string
 	if eventName == "CameraShake" and data then
 		shakeIntensity = math.max(shakeIntensity, tonumber(data.intensity) or 0.5)
 	elseif eventName == "TimeFreeze" and data then
-		local dur = tonumber(data.duration) or 2.0
-		zoomBonus = 8
+		local dur = tonumber(data.duration) or (GameConfig.PHYSICS.TIME_FREEZE_DEFAULT_MS / 1000)
+		zoomBonus = CAM.TIME_FREEZE_ZOOM_BONUS
 		task.delay(dur, function()
 			zoomBonus = 0
 		end)
@@ -137,7 +137,7 @@ broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string
 			local ratio = math.clamp(remaining / total, 0, 1)
 			local isUrgent = remaining <= 5
 
-			countdownZoomBonus = 5
+			countdownZoomBonus = CAM.COUNTDOWN_ZOOM_BONUS
 			panel.Visible = true
 			panel.BackgroundColor3 = if isUrgent then Color3.fromRGB(48, 14, 24) else Color3.fromRGB(16, 18, 32)
 			panelStroke.Color = if isUrgent then Color3.fromRGB(255, 55, 75) else Color3.fromRGB(255, 200, 45)
@@ -220,29 +220,26 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local desiredPos: Vector3
 	local lookTarget: Vector3
 
-	if radialDist < SPIRAL_ZONE_MAX_RADIUS then
-		-- Cycle 1: Front-Diagonal (Inverted Over-the-Shoulder) camera framing player face, glowing trail & frontal impacts
+	if radialDist < CAM.SPIRAL_ZONE_MAX_RADIUS then
 		local outward = if radialDist > 0.01 then radialRaw.Unit else Vector3.new(1, 0, 0)
 		local tangentForward = Vector3.yAxis:Cross(outward).Unit
 		local activeZoom = math.max(zoomBonus, countdownZoomBonus)
 		local zoomScale = math.clamp(1 - (activeZoom / 24), 0.58, 1.0)
 
-		local forwardOffset = 15.5 * zoomScale
-		local sideOffset = 9.5 * zoomScale
-		local heightOffset = 5.6 * zoomScale
+		local forwardOffset = CAM.FORWARD_OFFSET * zoomScale
+		local sideOffset = CAM.SIDE_OFFSET * zoomScale
+		local heightOffset = CAM.HEIGHT_OFFSET * zoomScale
 
 		desiredPos = rootPos
 			+ tangentForward * forwardOffset
 			+ outward * sideOffset
 			+ Vector3.new(0, heightOffset, 0)
 
-		-- Focus on the protagonist face with slight backward bias so lit Rainbow LED plates fill the background
-		lookTarget = facePos - tangentForward * 2.2 - outward * 0.8
+		lookTarget = facePos - tangentForward * CAM.LOOK_BACK_BIAS - outward * CAM.LOOK_INWARD_BIAS
 	else
-		-- Cycle 2: BossArena front-diagonal over-the-shoulder framing
 		local offsetDistance = 17 - zoomBonus
 		desiredPos = rootPos + root.CFrame.LookVector * offsetDistance + root.CFrame.RightVector * 8.5 + Vector3.new(0, 5.5, 0)
-		lookTarget = facePos - root.CFrame.LookVector * 2.0
+		lookTarget = facePos - root.CFrame.LookVector * CAM.LOOK_BACK_BIAS
 	end
 
 	if shakeIntensity > 0.01 then
@@ -251,19 +248,18 @@ RunService.RenderStepped:Connect(function(dt: number)
 			(math.random() - 0.5) * shakeIntensity * 2,
 			(math.random() - 0.5) * shakeIntensity * 2
 		)
-		shakeIntensity = math.max(0, shakeIntensity - dt * 2.5)
+		shakeIntensity = math.max(0, shakeIntensity - dt * CAM.SHAKE_DECAY_RATE)
 	end
 
-	-- Dynamic Speed FOV conveying high-velocity drags and downhill tumbles
 	local speed = root.AssemblyLinearVelocity.Magnitude
-	desiredPos += root.AssemblyLinearVelocity * 0.02
+	desiredPos += root.AssemblyLinearVelocity * CAM.VELOCITY_LEAD_SEC
 
 	local targetFov = if zoomBonus > 0
-		then 56
+		then CAM.TIME_FREEZE_FOV
 		elseif countdownZoomBonus > 0
-		then 64
-		else math.clamp(68 + (speed - 28) * 0.14, 64, 100)
-	local fovAlpha = 1 - math.exp(-dt * 7.5)
+		then CAM.COUNTDOWN_FOV
+		else math.clamp(CAM.BASE_FOV + (speed - CAM.FOV_SPEED_THRESHOLD) * CAM.FOV_SPEED_MULTIPLIER, CAM.MIN_FOV, CAM.MAX_FOV)
+	local fovAlpha = 1 - math.exp(-dt * CAM.FOV_LERP_RATE)
 	camera.FieldOfView = camera.FieldOfView + (targetFov - camera.FieldOfView) * fovAlpha
 
 	local targetCFrame = CFrame.lookAt(desiredPos, lookTarget)
@@ -271,7 +267,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		cameraInitialized = true
 		camera.CFrame = targetCFrame
 	else
-		local followRate = math.clamp(12.0 + speed * 0.14, 12.0, 48.0)
+		local followRate = math.clamp(CAM.FOLLOW_RATE_BASE + speed * CAM.FOLLOW_RATE_SPEED_SCALE, CAM.FOLLOW_RATE_BASE, CAM.FOLLOW_RATE_MAX)
 		local alpha = 1 - math.exp(-dt * followRate)
 		camera.CFrame = camera.CFrame:Lerp(targetCFrame, alpha)
 	end

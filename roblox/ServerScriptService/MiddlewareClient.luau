@@ -5,7 +5,7 @@ local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild
 
 local MiddlewareClient = {}
 
-local MAX_POLL_BACKOFF = 10.0
+local MAX_POLL_BACKOFF = GameConfig.MAX_POLL_BACKOFF or 10.0
 
 local pollingStarted = false
 local warnedHttpOff = false

@@ -9,12 +9,34 @@ local ProtagonistAI = require(script.Parent:WaitForChild("ProtagonistAI"))
 local SkyManager = require(script.Parent:WaitForChild("SkyManager"))
 local SoundManager = require(script.Parent:WaitForChild("SoundManager"))
 
+local PHYS = GameConfig.PHYSICS
+local MULT = GameConfig.MULTIPLIERS
+
 local EffectsManager = {}
 
 local remotesFolder = ReplicatedStorage:WaitForChild("BrainrotRemotes")
 local broadcastEvent = remotesFolder:WaitForChild("BroadcastEvent") :: RemoteEvent
 
 local activeArenaMinions: { Instance } = {}
+
+local function scaleStepsDelta(rawDelta: number, alignment: string): number
+	if rawDelta == 0 then
+		return 0
+	end
+	local alignMult = if alignment == "help" then (MULT.HELP_STEPS or 1.0) else (MULT.SABOTAGE_STEPS or 1.0)
+	local scaled = math.round(rawDelta * (MULT.GLOBAL_STEPS or 1.0) * alignMult)
+	if scaled == 0 then
+		return if rawDelta > 0 then 1 else -1
+	end
+	return scaled
+end
+
+local function scaleHpDelta(rawHp: number): number
+	if rawHp == 0 then
+		return 0
+	end
+	return math.round(rawHp * (MULT.HP or 1.0))
+end
 
 local function isValidTextureId(tex: string?): boolean
 	if type(tex) ~= "string" then
@@ -519,7 +541,7 @@ local function spawnOrbitingSharkAlly(root: BasePart)
 
 	task.spawn(function()
 		local startTime = os.clock()
-		while os.clock() - startTime < 8.0 and orb.Parent and root.Parent do
+		while os.clock() - startTime < PHYS.SHARK_ALLY_DURATION_SEC and orb.Parent and root.Parent do
 			local angle = (os.clock() - startTime) * 4.2
 			local pos = root.Position + Vector3.new(math.cos(angle) * 7, 1.5, math.sin(angle) * 7)
 			orb.CFrame = CFrame.lookAt(pos, root.Position)
@@ -548,9 +570,9 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 		end
 
 		local telemetryBefore = ProtagonistAI.getTelemetry()
-		local duration = math.max(1.5, (tonumber(action.timeFreezeMs) or tonumber(entry.timeFreezeMs) or 2000) / 1000)
+		local duration = math.max(1.5, (tonumber(action.timeFreezeMs) or tonumber(entry.timeFreezeMs) or PHYS.TIME_FREEZE_DEFAULT_MS) / 1000)
 		local isSabotage = entry.alignment == "sabotage"
-		local stepsDelta = tonumber(action.blocksDelta) or entry.blocksDelta
+		local stepsDelta = scaleStepsDelta(tonumber(action.blocksDelta) or entry.blocksDelta, entry.alignment)
 
 		SoundManager.playGiftSound({
 			modelName = tostring(entry.modelName or entry.brainrotName),
@@ -652,7 +674,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 					cleanupSabotage
 				)
 			else
-				ProtagonistAI.applyDamage(math.abs(tonumber(action.hpDelta) or entry.hpDelta or 50))
+				ProtagonistAI.applyDamage(math.abs(scaleHpDelta(tonumber(action.hpDelta) or entry.hpDelta or 50)))
 				ProtagonistAI.applySabotageImpact(0, action.user, 1.0, 95, nil, cleanupSabotage)
 			end
 		else
@@ -674,7 +696,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 					duration = tonumber(entry.dragDuration) or 3.2,
 					onStep = function(floatBlock: number)
 						if actorModel.Parent then
-							local behindCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - 1.6))
+							local behindCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - PHYS.DRAG_BRAINROT_BEHIND_BLOCKS))
 							actorModel:PivotTo(behindCF + Vector3.new(0, 1.2, 0))
 						end
 					end,
@@ -682,7 +704,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				})
 			else
 				clearArenaMinions()
-				ProtagonistAI.heal(math.abs(tonumber(action.hpDelta) or 100), true)
+				ProtagonistAI.heal(math.abs(scaleHpDelta(tonumber(action.hpDelta) or 100)), true)
 				Debris:AddItem(actorModel, 1.4)
 				task.delay(1.3, cleanupDrag)
 			end
@@ -715,8 +737,8 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 	end
 
 	local telemetry = ProtagonistAI.getTelemetry()
-	local stepsDelta = tonumber(action.blocksDelta) or entry.blocksDelta
-	local hpDelta = tonumber(action.hpDelta) or entry.hpDelta
+	local stepsDelta = scaleStepsDelta(tonumber(action.blocksDelta) or entry.blocksDelta, entry.alignment)
+	local hpDelta = scaleHpDelta(tonumber(action.hpDelta) or entry.hpDelta)
 	local vfxName = tostring(entry.vfxLoop or "Anime-Dash")
 
 	SoundManager.playGiftSound({
@@ -740,7 +762,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 		spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(55, 240, 145), 14)
 
 		if entry.special == "speed_aura" then
-			ProtagonistAI.grantSpeedAura(14, 5.0)
+			ProtagonistAI.grantSpeedAura(PHYS.SPEED_AURA_BONUS, PHYS.SPEED_AURA_DURATION_SEC)
 		elseif entry.special == "shark_ally" then
 			spawnOrbitingSharkAlly(root)
 		end
@@ -760,7 +782,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 				duration = tonumber(entry.dragDuration) or 1.6,
 				onStep = function(floatBlock: number)
 					if actorModel.Parent then
-						local followCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - 1.5))
+						local followCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - PHYS.DRAG_BRAINROT_BEHIND_BLOCKS))
 						actorModel:PivotTo(followCF + Vector3.new(0, 1.0, 0))
 					end
 				end,
@@ -781,7 +803,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 		-- MAL: Spawn static-pose Brainrot in front, rush into collision, trigger VectorForce Ragdoll!
 		local spawnCF = if telemetry.cycle == 1
 			then (function()
-				local frontCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, telemetry.currentBlock + 5.2))
+				local frontCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, telemetry.currentBlock + PHYS.SABOTAGE_SPAWN_AHEAD_BLOCKS))
 				return CFrame.lookAt(frontCF.Position + Vector3.new(0, 1.2, 0), frontCF.Position - frontCF.LookVector * 10)
 			end)()
 			else CFrame.lookAt(root.Position + root.CFrame.LookVector * 16 + Vector3.new(0, 1.5, 0), root.Position)
@@ -790,11 +812,11 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 		local stopActorVfx = attachLoopVfx(actorMover, vfxName)
 
 		local impactCF = CFrame.lookAt(root.Position + root.CFrame.LookVector * 2.4 + Vector3.new(0, 0.8, 0), root.Position)
-		TweenService:Create(actorMover, TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		TweenService:Create(actorMover, TweenInfo.new(PHYS.SABOTAGE_LUNGE_DURATION_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 			CFrame = impactCF,
 		}):Play()
 
-		task.delay(0.19, function()
+		task.delay(math.max(0.05, PHYS.SABOTAGE_LUNGE_DURATION_SEC - 0.01), function()
 			if not root.Parent then
 				stopActorVfx()
 				if actorModel.Parent then
