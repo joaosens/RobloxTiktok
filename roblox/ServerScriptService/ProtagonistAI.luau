@@ -177,9 +177,9 @@ end
 
 local function computeOnRailsDuration(blockCount: number): number
 	return math.clamp(
-		math.abs(blockCount) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.015),
-		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 10.0
+		math.abs(blockCount) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.024),
+		PHYS.ON_RAILS_MIN_DURATION or 2.0,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 12.0
 	)
 end
 
@@ -220,7 +220,7 @@ local function updateAnimationState()
 			if not runTrack.IsPlaying then
 				runTrack:Play(0.05)
 			end
-			runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 3.2)
+			runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 2.4)
 		end
 		return
 	end
@@ -288,6 +288,8 @@ local function setupAnimations()
 		idleTrack = loadedIdle
 	end
 
+	runAnim:Destroy()
+	idleAnim:Destroy()
 	updateAnimationState()
 end
 
@@ -506,6 +508,16 @@ local function cancelActiveRagdoll()
 	if activeRagdollAngVel then
 		activeRagdollAngVel:Destroy()
 		activeRagdollAngVel = nil
+	end
+	if rootPart then
+		local strayAng = rootPart:FindFirstChild("BrainrotTumbleAngularVelocity")
+		if strayAng then
+			strayAng:Destroy()
+		end
+		local strayForce = rootPart:FindFirstChild("BrainrotKnockbackForce")
+		if strayForce then
+			strayForce:Destroy()
+		end
 	end
 
 	SoundManager.stopRagdollFall()
@@ -1225,8 +1237,8 @@ function ProtagonistAI.dragBlocks(
 	local totalStages = GameConfig.CYCLE1_STAGES
 	local totalDuration = math.clamp(
 		(options and options.duration) or computeOnRailsDuration(delta),
-		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 10.0
+		PHYS.ON_RAILS_MIN_DURATION or 2.0,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 12.0
 	)
 
 	if skipCountdown and isFinishCountdownActive then
@@ -1321,7 +1333,7 @@ function ProtagonistAI.dragBlocks(
 		end
 
 		local dur = math.max(0.25, segDuration)
-		local visualSpeed = math.clamp((blockCount * GameConfig.BLOCK_STEP_DEPTH) / dur, 42, 160)
+		local visualSpeed = math.clamp((blockCount * GameConfig.BLOCK_STEP_DEPTH) / dur, 28, 105)
 		local elapsed = 0
 		local segDone = false
 
@@ -1358,7 +1370,7 @@ function ProtagonistAI.dragBlocks(
 			if runTrack and not runTrack.IsPlaying then
 				runTrack.Priority = Enum.AnimationPriority.Action
 				runTrack:Play(0.05)
-				runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 3.2)
+				runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 2.4)
 			end
 
 			if elapsed >= dur then
@@ -1425,15 +1437,7 @@ function ProtagonistAI.dragBlocks(
 					SoundManager.playPowerUp(rootPart.Position)
 				end
 
-				if currentStage >= totalStages then
-					finishDrag(0, false)
-					if onStageChangeCallback then
-						onStageChangeCallback(totalStages, true)
-					end
-					return
-				end
-
-				local nextStage = currentStage + 1
+				local nextStage = if currentStage >= totalStages then 1 else (currentStage + 1)
 				currentStage = nextStage
 				currentBlock = 0
 				MapBuilder.resetBlocksAheadOf(0)
@@ -1515,8 +1519,8 @@ function ProtagonistAI.applySabotageImpact(
 	local effectiveDrop = math.max(0, math.abs(blocksDelta))
 	local dropDur = math.clamp(
 		ragdollDuration or computeOnRailsDuration(effectiveDrop),
-		PHYS.ON_RAILS_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 10.0
+		PHYS.ON_RAILS_MIN_DURATION or 2.0,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 12.0
 	)
 	local scaledImpulse = (impulseSpeed or 80) * (MULT.KNOCKBACK_IMPULSE or 1.0)
 	local initialSpeed = math.clamp(scaledImpulse, 25, 260)
@@ -1532,7 +1536,7 @@ function ProtagonistAI.applySabotageImpact(
 		angVel.Attachment0 = rootAtt
 		angVel.RelativeTo = Enum.ActuatorRelativeTo.Attachment0
 		angVel.MaxTorque = math.huge
-		angVel.AngularVelocity = Vector3.new(20, 0, 0)
+		angVel.AngularVelocity = Vector3.new(13, 0, 0)
 		angVel.Parent = rootPart
 		activeRagdollAngVel = angVel
 	end
@@ -1654,9 +1658,9 @@ function ProtagonistAI.applySabotageImpact(
 
 		-- Edge case: already at Block 0 of Stage 1 (Zero-Point Clamp hit!) -> brief tumble stagger at 0
 		local dur = if blockCount <= 0 then 0.85 else math.max(0.35, segDuration)
-		local visualSpeed = math.clamp((math.max(1, blockCount) * GameConfig.BLOCK_STEP_DEPTH) / dur, 42, 160)
-		local spinX = PHYS.RAGDOLL_SPIN_SPEED or 14.5
-		local spinZ = PHYS.RAGDOLL_ROLL_Z_SPEED or 9.5
+		local visualSpeed = math.clamp((math.max(1, blockCount) * GameConfig.BLOCK_STEP_DEPTH) / dur, 28, 105)
+		local spinX = PHYS.RAGDOLL_SPIN_SPEED or 10.5
+		local spinZ = PHYS.RAGDOLL_ROLL_Z_SPEED or 6.5
 		local elapsed = 0
 		local segDone = false
 
@@ -1813,6 +1817,10 @@ end
 
 function ProtagonistAI.getModel(): Model
 	return npcModel
+end
+
+function ProtagonistAI.isBusy(): boolean
+	return isBeingDragged or isRagdolled or isRecoveringFromRagdoll or isTimeFrozen
 end
 
 function ProtagonistAI.getTelemetry()

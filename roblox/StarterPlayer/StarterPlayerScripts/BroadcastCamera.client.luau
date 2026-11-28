@@ -68,7 +68,7 @@ local function playClientOneShot(soundId: string, volume: number, pitch: number,
 	end
 
 	local destroyed = false
-	sound.Ended:Connect(function()
+	sound.Ended:Once(function()
 		if activeMemeSound == sound then
 			activeMemeSound = nil
 		end

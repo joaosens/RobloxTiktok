@@ -102,6 +102,9 @@ local function getHelixAlignedCFrame(blockIndex: number): CFrame
 end
 
 local function playPlatePopSfx(blockIndex: number, plate: Part)
+	if GameConfig.RAINBOW_POP_VOLUME <= 0 then
+		return
+	end
 	local now = os.clock()
 	if now - lastPopSoundTime < POP_SOUND_COOLDOWN then
 		return

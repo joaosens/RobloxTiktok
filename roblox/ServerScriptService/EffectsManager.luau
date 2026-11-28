@@ -21,6 +21,13 @@ local broadcastEvent = remotesFolder:WaitForChild("BroadcastEvent") :: RemoteEve
 
 local activeArenaMinions: { Instance } = {}
 
+type QueuedEvent = {
+	action: { [string]: any },
+	onForceCycle: ((cycle: number, stage: number) -> ())?,
+}
+local eventQueue: { QueuedEvent } = {}
+local isProcessingEvent = false
+
 local function scaleStepsDelta(rawDelta: number, alignment: string): number
 	if rawDelta == 0 then
 		return 0
@@ -57,7 +64,11 @@ local function computeClampedSabotageSteps(telemetry: { [string]: any }, rawStep
 end
 
 local function computeEventDuration(stepsDelta: number): number
-	return math.clamp(math.abs(stepsDelta) * 0.015, 1.5, 10)
+	return math.clamp(
+		math.abs(stepsDelta) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.024),
+		PHYS.ON_RAILS_MIN_DURATION or 2.0,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 12.0
+	)
 end
 
 local function isVipExpensiveEntry(entry: { [string]: any }, stepsDelta: number?): boolean
@@ -550,6 +561,7 @@ local function spawnOrbitingSharkAlly(root: BasePart)
 	orb.Size = Vector3.new(2.8, 2.0, 4.4)
 	orb.Parent = Workspace
 	table.insert(activeArenaMinions, orb)
+	Debris:AddItem(orb, PHYS.SHARK_ALLY_DURATION_SEC + 0.5)
 
 	task.spawn(function()
 		local startTime = os.clock()
@@ -558,6 +570,10 @@ local function spawnOrbitingSharkAlly(root: BasePart)
 			local pos = root.Position + Vector3.new(math.cos(angle) * 7, 1.5, math.sin(angle) * 7)
 			orb.CFrame = CFrame.lookAt(pos, root.Position)
 			task.wait(0.03)
+		end
+		local idx = table.find(activeArenaMinions, orb)
+		if idx then
+			table.remove(activeArenaMinions, idx)
 		end
 		if orb.Parent then
 			orb:Destroy()
@@ -574,15 +590,40 @@ local function clearArenaMinions()
 	table.clear(activeArenaMinions)
 end
 
-local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: any })
+local function finishWhenIdle(markDone: () -> ())
+	task.spawn(function()
+		local deadline = os.clock() + 1.2
+		while ProtagonistAI.isBusy() and os.clock() < deadline do
+			task.wait(0.04)
+		end
+		markDone()
+	end)
+end
+
+local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: any }, onFinished: (() -> ())?)
+	local doneCalled = false
+	local function markDone()
+		if doneCalled then
+			return
+		end
+		doneCalled = true
+		if onFinished then
+			onFinished()
+		end
+	end
+
 	task.spawn(function()
 		local root = ProtagonistAI.getRootPart()
 		if not root then
+			markDone()
 			return
 		end
 
 		local telemetryBefore = ProtagonistAI.getTelemetry()
 		local duration = math.max(1.5, (tonumber(action.timeFreezeMs) or tonumber(entry.timeFreezeMs) or PHYS.TIME_FREEZE_DEFAULT_MS) / 1000)
+		local safetySec = duration + (PHYS.ON_RAILS_MAX_SEGMENT_SEC or 12.0) + 4.0
+		task.delay(safetySec, markDone)
+
 		local isSabotage = entry.alignment == "sabotage"
 		local stepsDelta = scaleStepsDelta(tonumber(action.blocksDelta) or entry.blocksDelta, entry.alignment)
 
@@ -619,11 +660,16 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 			local impactCF = CFrame.lookAt(targetPos + root.CFrame.LookVector * 4.5 + Vector3.new(0, 1.5, 0), targetPos)
 			local spawnCF = impactCF + Vector3.new(0, 75, 0)
 			actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
+			Debris:AddItem(actorModel, 25.0)
 			stopActorVfx = attachActorAuraVfx(actorMover, entry)
 
-			TweenService:Create(actorMover, TweenInfo.new(duration * 0.88, Enum.EasingStyle.Exponential, Enum.EasingDirection.In), {
+			local dropTween = TweenService:Create(actorMover, TweenInfo.new(duration * 0.88, Enum.EasingStyle.Exponential, Enum.EasingDirection.In), {
 				CFrame = impactCF,
-			}):Play()
+			})
+			dropTween.Completed:Once(function()
+				dropTween:Destroy()
+			end)
+			dropTween:Play()
 		else
 			-- Radiant Bombardino VIP beam + Brainrot behind player with procedural aura VFX
 			local beam = Instance.new("Part")
@@ -644,6 +690,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				then MapBuilder.getCFrameForBlock(math.max(0, curBlock - 2.0))
 				else CFrame.lookAt(targetPos - root.CFrame.LookVector * 8 + Vector3.new(0, 2, 0), targetPos)
 			actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
+			Debris:AddItem(actorModel, 25.0)
 			stopActorVfx = attachActorAuraVfx(actorMover, entry)
 		end
 
@@ -669,6 +716,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				if actorModel and actorModel.Parent then
 					actorModel:Destroy()
 				end
+				finishWhenIdle(markDone)
 			end
 
 			if telemetry.cycle == 1 then
@@ -701,6 +749,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				if actorModel and actorModel.Parent then
 					actorModel:Destroy()
 				end
+				finishWhenIdle(markDone)
 			end
 
 			if telemetry.cycle == 1 then
@@ -725,12 +774,14 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 	end)
 end
 
-function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle: number, stage: number) -> ())?)
-	if action.action == "force_cycle" then
-		if onForceCycle then
-			onForceCycle(tonumber(action.targetCycle) or 1, tonumber(action.targetStage) or 1)
+local function processEvent(action: { [string]: any }, onForceCycle: ((cycle: number, stage: number) -> ())?, onFinished: () -> ())
+	local doneCalled = false
+	local function markDone()
+		if doneCalled then
+			return
 		end
-		return
+		doneCalled = true
+		onFinished()
 	end
 
 	local entry = resolveCatalogEntry(action)
@@ -738,18 +789,21 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 		or action.action == "spawn_boss_tuntun"
 		or action.action == "angel_boost"
 	then
-		runTimeFreezeEvent(action, entry)
+		runTimeFreezeEvent(action, entry, markDone)
 		return
 	end
 
 	local root = ProtagonistAI.getRootPart()
 	if not root then
+		markDone()
 		return
 	end
 
 	local telemetry = ProtagonistAI.getTelemetry()
 	local stepsDelta = scaleStepsDelta(tonumber(action.blocksDelta) or entry.blocksDelta, entry.alignment)
 	local hpDelta = scaleHpDelta(tonumber(action.hpDelta) or entry.hpDelta)
+	local safetySec = computeEventDuration(stepsDelta) + (PHYS.SABOTAGE_LUNGE_DURATION_SEC or 0.2) + 4.0
+	task.delay(safetySec, markDone)
 
 	SoundManager.playGiftSound({
 		modelName = tostring(entry.modelName or entry.brainrotName),
@@ -766,6 +820,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			then MapBuilder.getCFrameForBlock(math.max(0, telemetry.currentBlock - 2.0))
 			else CFrame.lookAt(root.Position - root.CFrame.LookVector * 8 + Vector3.new(0, 1.2, 0), root.Position)
 		local actorModel, actorMover = spawnBrainrotActor(entry, behindCF, stepsDelta)
+		Debris:AddItem(actorModel, 25.0)
 		local stopActorVfx = attachActorAuraVfx(actorMover, entry)
 		local stopRootVfx = attachMovementVfx(root, entry, stepsDelta)
 
@@ -785,6 +840,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 				if actorModel and actorModel.Parent then
 					actorModel:Destroy()
 				end
+				finishWhenIdle(markDone)
 			end
 
 			ProtagonistAI.dragBlocks(stepsDelta, action.user, {
@@ -807,6 +863,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 				if actorModel.Parent then
 					actorModel:Destroy()
 				end
+				finishWhenIdle(markDone)
 			end)
 		end
 	else
@@ -819,6 +876,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			else CFrame.lookAt(root.Position + root.CFrame.LookVector * 16 + Vector3.new(0, 1.5, 0), root.Position)
 
 		local actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
+		Debris:AddItem(actorModel, 25.0)
 		local stopActorVfx = attachActorAuraVfx(actorMover, entry)
 
 		local impactCF = CFrame.lookAt(root.Position + root.CFrame.LookVector * 2.4 + Vector3.new(0, 0.8, 0), root.Position)
@@ -829,11 +887,13 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 
 		task.delay(math.max(0.05, PHYS.SABOTAGE_LUNGE_DURATION_SEC - 0.01), function()
 			lungeTween:Cancel()
+			lungeTween:Destroy()
 			if not root.Parent then
 				stopActorVfx()
 				if actorModel.Parent then
 					actorModel:Destroy()
 				end
+				finishWhenIdle(markDone)
 				return
 			end
 
@@ -848,6 +908,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 				if actorModel and actorModel.Parent then
 					actorModel:Destroy()
 				end
+				finishWhenIdle(markDone)
 			end
 
 			if telemetry.cycle == 1 then
@@ -871,6 +932,38 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			end
 		end)
 	end
+end
+
+local function pumpEventQueue()
+	if isProcessingEvent or #eventQueue == 0 then
+		return
+	end
+	local nextItem = table.remove(eventQueue, 1) :: QueuedEvent
+	isProcessingEvent = true
+	processEvent(nextItem.action, nextItem.onForceCycle, function()
+		isProcessingEvent = false
+		task.defer(pumpEventQueue)
+	end)
+end
+
+function EffectsManager.getQueueLength(): number
+	return #eventQueue
+end
+
+function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle: number, stage: number) -> ())?)
+	if action.action == "force_cycle" then
+		if onForceCycle then
+			onForceCycle(tonumber(action.targetCycle) or 1, tonumber(action.targetStage) or 1)
+		end
+		return
+	end
+
+	table.insert(eventQueue, {
+		action = action,
+		onForceCycle = onForceCycle,
+	})
+	print(string.format("[EffectsManager] Queue size=%d (%s)", #eventQueue, tostring(action.giftId or action.action or "gift")))
+	pumpEventQueue()
 end
 
 return EffectsManager

@@ -45,6 +45,7 @@ function SkyManager.applyStage(stageIndex: number, instant: boolean?)
 	ensureEffects()
 	currentStage = math.clamp(stageIndex, 1, #GameConfig.SKY_THEMES)
 	local theme = GameConfig.SKY_THEMES[currentStage]
+	local isNight = (currentStage == 3)
 	local duration = if instant then 0.05 else 1.5
 	local info = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -60,7 +61,7 @@ function SkyManager.applyStage(stageIndex: number, instant: boolean?)
 		Color = theme.atmosphereColor,
 		Decay = theme.colorShiftTop,
 		Haze = theme.haze,
-		Density = 0.32,
+		Density = if isNight then 0.22 else 0.32,
 	}):Play()
 
 	TweenService:Create(bloom, info, {
@@ -70,7 +71,7 @@ function SkyManager.applyStage(stageIndex: number, instant: boolean?)
 	}):Play()
 
 	TweenService:Create(colorCorrection, info, {
-		Brightness = 0,
+		Brightness = if isNight then 0.06 else 0,
 		Contrast = 0.08,
 		Saturation = 0.15,
 		TintColor = Color3.fromRGB(255, 255, 255),
@@ -116,7 +117,7 @@ function SkyManager.setTimeFreeze(active: boolean, alignment: string?)
 		}):Play()
 	else
 		TweenService:Create(colorCorrection, info, {
-			Brightness = 0,
+			Brightness = if currentStage == 3 then 0.06 else 0,
 			Contrast = 0.08,
 			Saturation = 0.15,
 			TintColor = Color3.fromRGB(255, 255, 255),

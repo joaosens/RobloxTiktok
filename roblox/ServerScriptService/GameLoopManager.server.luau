@@ -70,34 +70,31 @@ ProtagonistAI.setPathCompleteHandler(function(_completedStage: number, pos: Vect
 	SoundManager.playPathComplete(pos)
 end)
 
--- Sync sky & stage when ProtagonistAI overflows (+) or regresses (-) across the 5 sky paths
-ProtagonistAI.setStageChangeHandler(function(newStage: number, enteredCycle2: boolean)
-	if enteredCycle2 then
-		enterCycle2()
-		return
-	end
+-- Sync sky & stage when ProtagonistAI overflows (+) or regresses (-) across the 3 sky paths (infinite Cycle 1)
+ProtagonistAI.setStageChangeHandler(function(newStage: number, _enteredCycle2: boolean)
 	currentCycle = 1
-	currentStage = math.clamp(newStage, 1, GameConfig.CYCLE1_STAGES)
+	currentStage = ((math.max(1, newStage) - 1) % GameConfig.CYCLE1_STAGES) + 1
 	currentWinner = "none"
 	statusText = "Ciclo 1: Caminho aos Céus!"
 	SkyManager.applyStage(currentStage, false)
 	print(string.format("[GameLoop] Multi-stage transition -> Cycle 1 - Stage %d (%s)", currentStage, SkyManager.getStageName(currentStage)))
 end)
 
--- Advance stage ONLY when the full 12-second summit countdown completes unbroken
+-- Advance stage ONLY when the full 12-second summit countdown completes unbroken (loops Stage 3 -> Stage 1)
 ProtagonistAI.setFinishCountdownCompleteHandler(function(completedStage: number, overflowBlocks: number?)
 	if currentCycle ~= 1 or completedStage ~= currentStage then
 		return
 	end
 	if currentStage < GameConfig.CYCLE1_STAGES then
 		enterCycle1(currentStage + 1)
-		if overflowBlocks and overflowBlocks > 0 then
-			ProtagonistAI.dragBlocks(overflowBlocks, "Transbordo", {
-				duration = math.clamp(0.8 + overflowBlocks * 0.0018, 0.8, 3.0),
-			})
-		end
 	else
-		enterCycle2()
+		print("[GameLoop] Ciclo 1 completo (Fase 3)! Celebrando e reiniciando para Fase 1 (Bloco 0)...")
+		enterCycle1(1)
+	end
+	if overflowBlocks and overflowBlocks > 0 then
+		ProtagonistAI.dragBlocks(overflowBlocks, "Transbordo", {
+			duration = math.clamp(0.8 + overflowBlocks * 0.0018, 0.8, 3.0),
+		})
 	end
 end)
 
@@ -128,12 +125,8 @@ end
 
 enterCycle1(1)
 
-local function handleForceCycle(targetCycle: number, targetStage: number)
-	if targetCycle == 2 then
-		enterCycle2()
-	else
-		enterCycle1(targetStage)
-	end
+local function handleForceCycle(_targetCycle: number, targetStage: number)
+	enterCycle1(targetStage)
 end
 
 -- Local Studio Keyboard Gift Simulator (works offline without Node.js)
@@ -182,22 +175,6 @@ task.spawn(function()
 				and not telemetry.isTimeFrozen
 			then
 				ProtagonistAI.startFinishCountdown(currentStage)
-			end
-		elseif currentCycle == 2 then
-			if telemetry.hp <= 0 then
-				currentWinner = "chat"
-				statusText = "O Chat derrotou a IA!"
-				MiddlewareClient.reportState(buildStatePayload())
-				task.wait(4.5)
-				enterCycle1(1)
-				continue
-			elseif os.clock() >= cycle2EndTime then
-				currentWinner = "ia"
-				statusText = "A IA sobreviveu 15 minutos e venceu!"
-				MiddlewareClient.reportState(buildStatePayload())
-				task.wait(4.5)
-				enterCycle1(1)
-				continue
 			end
 		end
 

@@ -17,7 +17,7 @@ GameConfig.STATE_REPORT_INTERVAL = 1.0
 -- ------------------------------------------------------------------------------
 -- 2. Espiral Colossal (Ciclo 1: 5 x 1.500 = 7.500 blocos) & Boss Rush (Ciclo 2)
 -- ------------------------------------------------------------------------------
-GameConfig.CYCLE1_STAGES = 5
+GameConfig.CYCLE1_STAGES = 3
 GameConfig.CYCLE1_TOTAL_BLOCKS = 1500
 GameConfig.SPIRAL_CENTER = Vector3.new(0, 0, 0)
 GameConfig.SPIRAL_BASE_Y = 5.0
@@ -62,8 +62,8 @@ GameConfig.FALLBACK_HUMANOID_USER_ID = 156 -- Builderman (fallback humanoide ofi
 GameConfig.R15_RUN_ANIM_ID = "rbxassetid://507767714"
 GameConfig.R15_IDLE_ANIM_ID = "rbxassetid://507766666"
 
-GameConfig.BASE_WALK_SPEED = 42
-GameConfig.NEAR_MISS_WALK_SPEED = 16
+GameConfig.BASE_WALK_SPEED = 32
+GameConfig.NEAR_MISS_WALK_SPEED = 14
 GameConfig.CYCLE2_WALK_SPEED = 24
 
 -- ------------------------------------------------------------------------------
@@ -93,9 +93,9 @@ GameConfig.PHYSICS = {
 	TRANSITION_MIN_DURATION = 1.5,
 	TRANSITION_MAX_DURATION = 4.0,
 	RAGDOLL_RECOVER_IDLE_SEC = 0.30,
-	ON_RAILS_SEC_PER_BLOCK = 0.015,
-	ON_RAILS_MIN_DURATION = 1.5,
-	ON_RAILS_MAX_SEGMENT_SEC = 10.0,
+	ON_RAILS_SEC_PER_BLOCK = 0.024,
+	ON_RAILS_MIN_DURATION = 2.0,
+	ON_RAILS_MAX_SEGMENT_SEC = 12.0,
 
 	-- Arrastamento físico rampa acima (LinearVelocity + AlignOrientation)
 	DRAG_MAX_FORCE = 1e6,
@@ -104,7 +104,7 @@ GameConfig.PHYSICS = {
 	DRAG_LIFT_OFFSET_Y = 0.25,
 	DRAG_ALIGN_MAX_TORQUE = 1e6,
 	DRAG_ALIGN_RESPONSIVENESS = 75,
-	DRAG_RUN_ANIM_SPEED = 3.2,
+	DRAG_RUN_ANIM_SPEED = 2.4,
 	DRAG_MIN_DURATION = 1.5,
 	DRAG_MAX_DURATION = 4.0,
 	DRAG_STAGE_WRAP_PAUSE_SEC = 0.22,
@@ -119,8 +119,8 @@ GameConfig.PHYSICS = {
 	RAGDOLL_CENTER_DAMPING = 6.5,
 	RAGDOLL_FLOOR_LIFT_GAIN = 65.0,
 	RAGDOLL_CEILING_HOLD_GAIN = 35.0,
-	RAGDOLL_SPIN_SPEED = 14.5,
-	RAGDOLL_ROLL_Z_SPEED = 9.5,
+	RAGDOLL_SPIN_SPEED = 10.5,
+	RAGDOLL_ROLL_Z_SPEED = 6.5,
 	RAGDOLL_ARRIVAL_TOLERANCE_BLOCKS = 1.5,
 	RAGDOLL_HARD_DEADLINE_GRACE_SEC = 0.75,
 	RAGDOLL_WRAP_TARGET_EXTEND_SEC = 0.9,
@@ -187,7 +187,7 @@ GameConfig.AUDIO = {
 
 	THRESHOLDS = {
 		DESESPERO_REMAINING_BLOCKS = 300,
-		COMBO_CAOS_CONSECUTIVE_SABOTAGES = 4,
+		COMBO_CAOS_CONSECUTIVE_SABOTAGES = 2,
 		SPAMMER_MIN_CONSECUTIVE_GIFTS = 3,
 	},
 
@@ -644,15 +644,15 @@ GameConfig.SKY_THEMES = {
 		bloomIntensity = 0.45,
 	},
 	{
-		name = "Noite Escura",
-		clockTime = 0.5,
-		brightness = 0.8,
-		ambient = Color3.fromRGB(35, 42, 75),
-		outdoorAmbient = Color3.fromRGB(45, 55, 95),
-		colorShiftTop = Color3.fromRGB(30, 40, 90),
-		atmosphereColor = Color3.fromRGB(25, 35, 80),
-		haze = 2.5,
-		bloomIntensity = 0.85,
+		name = "Noite Neon",
+		clockTime = 22.8,
+		brightness = 2.1,
+		ambient = Color3.fromRGB(115, 130, 185),
+		outdoorAmbient = Color3.fromRGB(135, 155, 215),
+		colorShiftTop = Color3.fromRGB(110, 145, 235),
+		atmosphereColor = Color3.fromRGB(90, 120, 200),
+		haze = 1.6,
+		bloomIntensity = 0.55,
 	},
 	{
 		name = "Galáxia",

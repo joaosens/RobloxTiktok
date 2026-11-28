@@ -124,7 +124,7 @@ local function playLocalClientOneShot(soundId: string, volume: number, pitch: nu
 	end
 
 	local destroyed = false
-	sound.Ended:Connect(function()
+	sound.Ended:Once(function()
 		if activeMemeSound == sound then
 			activeMemeSound = nil
 		end
@@ -267,7 +267,7 @@ local function PlaySound(soundName: string, parentPart: Instance?): Sound?
 					clone:Play()
 				end)
 				local cleaned = false
-				clone.Ended:Connect(function()
+				clone.Ended:Once(function()
 					if activeMemeSound == clone then
 						activeMemeSound = nil
 					end
@@ -521,7 +521,9 @@ function SoundManager.playRagdollFall(_originPos: Vector3)
 end
 
 function SoundManager.playGiftSound(ctx: GiftSoundContext): { soundKey: string, rule: string, isSpammer: boolean }
-	if ctx.alignment == "sabotage" then
+	local alignLower = string.lower(tostring(ctx.alignment or ""))
+	local isSabotage = (alignLower == "sabotage" or alignLower == "mal")
+	if isSabotage then
 		consecutiveSabotageCount += 1
 	else
 		consecutiveSabotageCount = 0
@@ -539,8 +541,7 @@ function SoundManager.playGiftSound(ctx: GiftSoundContext): { soundKey: string, 
 	local selectedRule = "DEFAULT"
 	local pool: { string }? = GIFT_SOUND_ARRAYS[ctx.modelName]
 
-	if ctx.alignment == "sabotage" and consecutiveSabotageCount >= THRESHOLDS.COMBO_CAOS_CONSECUTIVE_SABOTAGES then
-		consecutiveSabotageCount = 0
+	if isSabotage and consecutiveSabotageCount >= THRESHOLDS.COMBO_CAOS_CONSECUTIVE_SABOTAGES then
 		pool = OVERRIDES.COMBO_DO_CAOS
 		selectedRule = "COMBO_DO_CAOS"
 	elseif
@@ -566,10 +567,11 @@ function SoundManager.playGiftSound(ctx: GiftSoundContext): { soundKey: string, 
 	end
 
 	print(string.format(
-		"[SoundManager] Gift=%s Donor=%s Rule=%s Sound=%s Spammer=%s",
+		"[SoundManager] Gift=%s Donor=%s Rule=%s Combo=%d Sound=%s Spammer=%s",
 		tostring(ctx.modelName),
 		donorName,
 		selectedRule,
+		consecutiveSabotageCount,
 		chosenKey,
 		if isSpammer then ("true(" .. spammerKey .. ")") else "false"
 	))
