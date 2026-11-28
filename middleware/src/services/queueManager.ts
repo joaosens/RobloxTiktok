@@ -259,7 +259,12 @@ export class QueueManager {
     );
     this.safeBroadcast({ type: "leaderboard_update", payload: updatedLeaderboard });
 
-    // Defer TTS synthesis to drainVipOverlay() so arrival order is preserved and
+    const rawTtsText = event.ttsTextOverride?.trim() || ttsText;
+    const shouldEmitTts =
+      !event.disableTts &&
+      (event.forceTts === true || gift.tier === "expensive");
+
+    // Defer TTS synthesis to drainVipOverlay() for VIP items so arrival order is preserved and
     // queued items do not retain Base64 MP3 buffers in RAM.
     const overlayPayload: OverlayGiftPayload = {
       id: action.id,
@@ -279,13 +284,27 @@ export class QueueManager {
       soundKey: gift.soundKey,
       memeKey: gift.memeKey,
       epic: gift.epic,
-      ttsText: gift.tier === "expensive" ? ttsText : undefined,
+      ttsText: shouldEmitTts ? rawTtsText : undefined,
       ttsAudioBase64: null,
       duckTts: true,
       timestamp: Date.now(),
     };
 
     if (gift.tier === "cheap") {
+      if (shouldEmitTts && overlayPayload.ttsText) {
+        let ttsAudioBase64: string | null = null;
+        try {
+          ttsAudioBase64 = await synthesizeTts(overlayPayload.ttsText);
+        } catch {
+          ttsAudioBase64 = null;
+        }
+        const cheapWithTts: OverlayGiftPayload = {
+          ...overlayPayload,
+          ttsAudioBase64,
+        };
+        this.safeBroadcast({ type: "gift_cheap", payload: cheapWithTts });
+        return { action, overlayPayload: cheapWithTts };
+      }
       this.safeBroadcast({ type: "gift_cheap", payload: overlayPayload });
     } else {
       this.enqueueVipOverlay(overlayPayload);

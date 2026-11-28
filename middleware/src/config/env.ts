@@ -125,4 +125,8 @@ export const ENV = {
   VOL_FATALITY: parseFloatEnv("VOL_FATALITY", 1.2, 0, 2),
   VOL_POWERUP: parseFloatEnv("VOL_POWERUP", 1.0, 0, 2),
   AUDIO_VOLUMES: parseAudioVolumes(),
+
+  ENABLE_MOCK_TEST: parseBoolEnv("ENABLE_MOCK_TEST", false),
+  ENABLE_MOCK_TTS: parseBoolEnv("ENABLE_MOCK_TTS", false),
+  MOCK_TEST_INTERVAL_MS: parseIntEnv("MOCK_TEST_INTERVAL_MS", 5000, 1000, 60000),
 } as const;

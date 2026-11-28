@@ -6,12 +6,14 @@ interface Props {
 
 function DonorCard({
   title,
+  subtitle,
   accent,
   icon,
   leader,
   emptyLabel,
 }: {
   title: string;
+  subtitle: string;
   accent: "sabotage" | "help";
   icon: string;
   leader?: LeaderboardEntry;
@@ -31,6 +33,9 @@ function DonorCard({
     >
       <div className={`text-[10px] font-black tracking-wider uppercase ${titleClass}`}>
         {icon} {title}
+      </div>
+      <div className="mt-0.5 text-[10px] font-semibold leading-tight text-white/75">
+        {subtitle}
       </div>
       {leader ? (
         <div className="mt-1 flex items-center gap-2">
@@ -68,17 +73,19 @@ export function LeaderboardHUD({ leaderboard }: Props) {
     <div className="flex w-full gap-2.5 px-3 pt-3">
       <DonorCard
         title="TOP SABOTADOR"
+        subtitle="Mande Rosa, GG, Corgi, Money Gun ou Galaxy!"
         accent="sabotage"
         icon="👑"
         leader={leaderboard.topSaboteurs[0]}
-        emptyLabel="Envie Rosa / Galáxia!"
+        emptyLabel="Aguardando sabotagem..."
       />
       <DonorCard
         title="TOP AJUDANTE"
+        subtitle="Mande Heart, Ice Cream, Doughnut ou Universe!"
         accent="help"
         icon="🛡️"
         leader={leaderboard.topHelpers[0]}
-        emptyLabel="Envie Coração / Anjo!"
+        emptyLabel="Aguardando ajuda..."
       />
     </div>
   );

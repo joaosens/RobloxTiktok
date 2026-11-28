@@ -39,6 +39,9 @@ export interface IncomingGiftEvent {
   count?: number;
   diamondCost?: number;
   alignmentOverride?: GiftAlignment;
+  ttsTextOverride?: string;
+  forceTts?: boolean;
+  disableTts?: boolean;
 }
 
 export interface RobloxAction {

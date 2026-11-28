@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { ENV } from "./config/env.js";
 import { createApiRouter } from "./routes/api.js";
 import { LeaderboardService } from "./services/leaderboard.js";
+import { startMockGenerator } from "./services/mockGenerator.js";
 import { QueueManager } from "./services/queueManager.js";
 import { TikTokClientService } from "./services/tiktokClient.js";
 import type { OverlayWsMessage } from "./types.js";
@@ -90,5 +91,9 @@ server.listen(PORT, () => {
     tiktokClient.connect(autoUser).catch((err) => {
       console.warn(`[TikTok] Auto-connect to @${autoUser} failed:`, err?.message || err);
     });
+  }
+
+  if (ENV.ENABLE_MOCK_TEST) {
+    startMockGenerator(queueManager);
   }
 });

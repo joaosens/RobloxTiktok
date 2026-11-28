@@ -48,6 +48,8 @@ export function App() {
     );
   }
 
+  const hudImageUrl = (import.meta.env.VITE_HUD_IMAGE_URL ?? "").trim();
+
   const overlayContent = (
     <div
       className="relative flex h-full w-full flex-col justify-between overflow-hidden select-none"
@@ -59,6 +61,14 @@ export function App() {
         <LeaderboardHUD leaderboard={leaderboard} />
         <CycleStatusBar gameState={gameState} />
       </div>
+
+      {hudImageUrl && (
+        <img
+          src={hudImageUrl}
+          alt="HUD de Presentes"
+          className="pointer-events-none absolute left-2 top-1/4 z-30 max-h-[50%] max-w-[34%] object-contain drop-shadow-lg select-none"
+        />
+      )}
 
       <div className="z-20 mb-4 flex flex-col items-end gap-2">
         <GiftFeed gifts={cheapFeed} />
@@ -95,7 +105,13 @@ export function App() {
     );
   }
 
-  return <div className="h-screen w-screen">{overlayContent}</div>;
+  return (
+    <div className="flex h-screen w-screen items-center justify-center overflow-hidden bg-transparent">
+      <div className="w-full max-w-[56vh] aspect-[9/16] mx-auto relative overflow-hidden">
+        {overlayContent}
+      </div>
+    </div>
+  );
 }
 
 export default App;
