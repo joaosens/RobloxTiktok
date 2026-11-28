@@ -2,6 +2,7 @@ local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
+local SoundManager = require(ReplicatedStorage:WaitForChild("SoundManager"))
 
 local MiddlewareClient = {}
 
@@ -73,15 +74,20 @@ function MiddlewareClient.startPolling(onAction: (action: { [string]: any }) -> 
 				local decodedOk, data = pcall(function()
 					return HttpService:JSONDecode(response.Body)
 				end)
-				if decodedOk and type(data) == "table" and type(data.actions) == "table" then
-					for _, action in ipairs(data.actions) do
-						local actionOk, actionErr = pcall(onAction, action)
-						if not actionOk then
-							warn(string.format(
-								"[MiddlewareClient] Erro ao executar ação '%s': %s",
-								tostring(if type(action) == "table" then action.action else "unknown"),
-								tostring(actionErr)
-							))
+				if decodedOk and type(data) == "table" then
+					if type(data.volumes) == "table" then
+						SoundManager.applyDynamicVolumes(data.volumes)
+					end
+					if type(data.actions) == "table" then
+						for _, action in ipairs(data.actions) do
+							local actionOk, actionErr = pcall(onAction, action)
+							if not actionOk then
+								warn(string.format(
+									"[MiddlewareClient] Erro ao executar ação '%s': %s",
+									tostring(if type(action) == "table" then action.action else "unknown"),
+									tostring(actionErr)
+								))
+							end
 						end
 					end
 				end

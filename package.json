@@ -5,6 +5,7 @@
   "description": "Projeto Brainrot Auto-Live: Roblox Studio (Luau) + TikTok Live Middleware (Node/TS) + OBS Overlay (React/TS)",
   "scripts": {
     "install:all": "npm --prefix middleware install && npm --prefix overlay install",
+    "dev": "npm run dev:middleware",
     "dev:middleware": "npm --prefix middleware run dev",
     "dev:overlay": "npm --prefix overlay run dev",
     "build:middleware": "npm --prefix middleware run build",

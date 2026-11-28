@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { ENV } from "../config/env.js";
 import { GIFT_CATALOG } from "../config/gifts.js";
 import type { LeaderboardService } from "../services/leaderboard.js";
 import type { QueueManager } from "../services/queueManager.js";
@@ -37,6 +38,7 @@ export function createApiRouter(deps: ApiDeps): Router {
     const actions = await deps.queueManager.drainRobloxActions(timeoutMs);
     res.json({
       actions,
+      volumes: ENV.AUDIO_VOLUMES,
       serverTime: Date.now(),
     });
   });

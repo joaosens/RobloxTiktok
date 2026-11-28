@@ -261,6 +261,12 @@ broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string
 		)
 	elseif eventName == "StopLoopSound" and data then
 		stopClientChannel(tostring(data.channel or "sfx"), tonumber(data.fadeOut))
+	elseif eventName == "SetChannelVolume" and data then
+		local ch = tostring(data.channel or "")
+		local existing = channelSounds[ch]
+		if existing and existing.Parent then
+			existing.Volume = math.clamp(tonumber(data.volume) or 1.0, 0, 2)
+		end
 	elseif eventName == "CameraShake" and data then
 		shakeIntensity = math.max(shakeIntensity, tonumber(data.intensity) or 0.5)
 	elseif eventName == "TimeFreeze" and data then

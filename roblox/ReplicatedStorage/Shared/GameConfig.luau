@@ -176,6 +176,12 @@ GameConfig.CAMERA = {
 GameConfig.AUDIO = {
 	DEFAULT_FALLBACK_SFX_ID = "rbxassetid://9119713951",
 
+	DEFAULT_VOLUMES = {
+		MEMES = 1.0,
+		AMBIENT = 0.5,
+		SFX = 0.8,
+	},
+
 	COOLDOWNS = {
 		STEP_UP_SEC = 0.045,
 		STEP_DOWN_SEC = 0.055,

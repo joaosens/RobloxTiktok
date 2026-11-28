@@ -64,6 +64,30 @@ export function parseStringEnv(name: string, fallback: string): string {
   return raw.trim();
 }
 
+export function parseAudioVolumes(): Record<string, number> {
+  const volumes: Record<string, number> = {
+    MEMES: parseFloatEnv("VOL_MEMES", 1.0, 0, 2),
+    AMBIENT: parseFloatEnv("VOL_AMBIENT", 0.5, 0, 2),
+    SFX: parseFloatEnv("VOL_SFX", 0.8, 0, 2),
+  };
+
+  for (const [key, raw] of Object.entries(process.env)) {
+    if (!key.startsWith("VOL_") || key.length <= 4) continue;
+    if (raw === undefined || raw.trim() === "") continue;
+    const parsed = Number.parseFloat(raw);
+    if (!Number.isFinite(parsed)) continue;
+    const normalized = key
+      .slice(4)
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_");
+    if (normalized) {
+      volumes[normalized] = Math.min(2, Math.max(0, parsed));
+    }
+  }
+
+  return volumes;
+}
+
 export const ENV = {
   PORT: parseIntEnv("PORT", 3001, 1, 65535),
   WS_PATH: parseStringEnv("WS_PATH", "/ws"),
@@ -94,4 +118,11 @@ export const ENV = {
   TTS_TIMEOUT_MS: parseIntEnv("TTS_TIMEOUT_MS", 3000, 500, 30000),
   TTS_MAX_QUEUE_SIZE: parseIntEnv("TTS_MAX_QUEUE_SIZE", 15, 1, 200),
   TTS_MAX_USERNAME_LEN: parseIntEnv("TTS_MAX_USERNAME_LEN", 15, 3, 64),
+
+  VOL_MEMES: parseFloatEnv("VOL_MEMES", 1.0, 0, 2),
+  VOL_AMBIENT: parseFloatEnv("VOL_AMBIENT", 0.5, 0, 2),
+  VOL_SFX: parseFloatEnv("VOL_SFX", 0.8, 0, 2),
+  VOL_FATALITY: parseFloatEnv("VOL_FATALITY", 1.2, 0, 2),
+  VOL_POWERUP: parseFloatEnv("VOL_POWERUP", 1.0, 0, 2),
+  AUDIO_VOLUMES: parseAudioVolumes(),
 } as const;

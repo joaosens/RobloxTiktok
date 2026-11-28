@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "dev:middleware": "node -e \"console.log('[Dica] Voce ja esta em middleware/ — executando npm run dev automaticamente...')\" && npm run dev",
     "start": "tsx src/index.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit"

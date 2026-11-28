@@ -43,6 +43,8 @@ local activeBgmPayload: { [string]: any }? = nil
 local ragdollSoundToken = 0
 local localChannelSounds: { [string]: Sound } = {}
 local activeMemeSound: Sound? = nil
+local dynamicVolumes: { [string]: number } = {}
+local lastVolumeSignature = ""
 
 local consecutiveSabotageCount = 0
 local lastDonorLower = ""
@@ -50,6 +52,38 @@ local consecutiveDonorCount = 0
 local dragLoopToggle = false
 local lastStepUpTime = 0
 local lastStepDownTime = 0
+
+local function normalizeVolumeKey(name: string): string
+	return string.upper((string.gsub(name, "[^%w]+", "_")))
+end
+
+local function resolveEffectiveVolume(soundKey: string, category: string?, spec: SoundSpec?, explicitOverride: number?): number
+	if explicitOverride ~= nil then
+		return math.clamp(explicitOverride, 0, 2)
+	end
+	local normKey = normalizeVolumeKey(soundKey)
+	local direct = dynamicVolumes[normKey]
+	if direct ~= nil then
+		return math.clamp(direct, 0, 2)
+	end
+	if category then
+		local normCat = normalizeVolumeKey(category)
+		local groupVol = dynamicVolumes[normCat]
+		if groupVol ~= nil then
+			return math.clamp(groupVol, 0, 2)
+		end
+	end
+	if spec and spec.volume ~= nil then
+		return math.clamp(spec.volume, 0, 2)
+	end
+	if category and AUDIO.DEFAULT_VOLUMES then
+		local defVol = AUDIO.DEFAULT_VOLUMES[normalizeVolumeKey(category)]
+		if defVol ~= nil then
+			return math.clamp(defVol, 0, 2)
+		end
+	end
+	return 1.0
+end
 
 local function getBroadcastEvent(): RemoteEvent?
 	if cachedBroadcastEvent and cachedBroadcastEvent.Parent then
@@ -214,6 +248,12 @@ local function fireAudioEvent(eventName: string, payload: { [string]: any })
 			)
 		elseif eventName == "StopLoopSound" then
 			stopLocalClientChannel(tostring(payload.channel or "sfx"), tonumber(payload.fadeOut))
+		elseif eventName == "SetChannelVolume" then
+			local ch = tostring(payload.channel or "")
+			local existing = localChannelSounds[ch]
+			if existing and existing.Parent then
+				existing.Volume = math.clamp(tonumber(payload.volume) or 1.0, 0, 2)
+			end
 		end
 	end
 end
@@ -255,10 +295,15 @@ local function PlaySound(soundName: string, parentPart: Instance?): Sound?
 		if item:IsA("Sound") and (item.Name == soundName or string.lower(item.Name) == lowerTarget or string.lower(item.Name) == (lowerTarget .. ".mp3")) then
 			if isValidRobloxSoundId(item.SoundId) then
 				local isMeme = isDescendantOfMemes(item)
+				local resolvedCategory = if isMeme
+					then "Memes"
+					elseif item.Parent and item.Parent.Name == "Ambient" then "Ambient"
+					else "SFX"
 				if isMeme then
 					stopActiveMemeSound()
 				end
 				local clone = item:Clone()
+				clone.Volume = resolveEffectiveVolume(item.Name, resolvedCategory, SOUND_REGISTRY[soundName] or SOUND_REGISTRY[item.Name])
 				clone.Parent = targetParent
 				if isMeme then
 					activeMemeSound = clone
@@ -333,7 +378,7 @@ local function playGlobalOneShot(key: string, pitchOverride: number?, volumeOver
 	fireAudioEvent("PlaySound", {
 		key = key,
 		soundId = soundId,
-		volume = volumeOverride or (if spec then spec.volume else 0.75),
+		volume = resolveEffectiveVolume(key, category, spec, volumeOverride),
 		pitch = pitchOverride or (if spec and spec.pitch then spec.pitch else 1.0),
 		isMeme = (category == "Memes"),
 	})
@@ -400,7 +445,7 @@ function SoundManager.setCycleBgm(cycle: number)
 	end
 	currentBgmKey = targetKey
 
-	local soundId, spec = resolveSoundSpec(targetKey)
+	local soundId, spec, category = resolveSoundSpec(targetKey)
 	print(string.format("[SoundManager] BGM Cycle %d -> %s (hasAsset=%s)", cycle, targetKey, tostring(soundId ~= nil)))
 	if not soundId then
 		activeBgmPayload = nil
@@ -415,7 +460,7 @@ function SoundManager.setCycleBgm(cycle: number)
 		channel = "bgm",
 		key = targetKey,
 		soundId = soundId,
-		volume = if spec then spec.volume else 0.16,
+		volume = resolveEffectiveVolume(targetKey, category or "Ambient", spec),
 		pitch = if spec and spec.pitch then spec.pitch else 1.0,
 		looped = true,
 		fadeIn = COOLDOWNS.BGM_FADE_IN_SEC,
@@ -462,7 +507,7 @@ function SoundManager.startDragLoop(_parentPart: BasePart?)
 	local chosenKey = if dragLoopToggle then "Cartoon-Running-Loop" else "SuperSayan-Aura-Loop"
 	print(string.format("[SoundManager] DragLoop=%s", chosenKey))
 
-	local soundId, spec = resolveSoundSpec(chosenKey)
+	local soundId, spec, category = resolveSoundSpec(chosenKey)
 	if not soundId then
 		return
 	end
@@ -471,7 +516,7 @@ function SoundManager.startDragLoop(_parentPart: BasePart?)
 		channel = "drag",
 		key = chosenKey,
 		soundId = soundId,
-		volume = if spec then spec.volume else 0.50,
+		volume = resolveEffectiveVolume(chosenKey, category, spec),
 		pitch = if spec and spec.pitch then spec.pitch else 1.45,
 		looped = true,
 		fadeIn = 0.05,
@@ -497,7 +542,7 @@ function SoundManager.playRagdollFall(_originPos: Vector3)
 	SoundManager.stopRagdollFall()
 	local myToken = ragdollSoundToken
 
-	local soundId, spec = resolveSoundSpec("AIIIIIII-Estourado")
+	local soundId, spec, category = resolveSoundSpec("AIIIIIII-Estourado")
 	print(string.format("[SoundManager] RagdollFall=AIIIIIII-Estourado hasAsset=%s", tostring(soundId ~= nil)))
 	if not soundId then
 		return
@@ -507,7 +552,7 @@ function SoundManager.playRagdollFall(_originPos: Vector3)
 		channel = "ragdoll",
 		key = "AIIIIIII-Estourado",
 		soundId = soundId,
-		volume = if spec then spec.volume else 0.85,
+		volume = resolveEffectiveVolume("AIIIIIII-Estourado", category, spec),
 		pitch = if spec and spec.pitch then spec.pitch else 0.65,
 		looped = if spec and spec.looped ~= nil then spec.looped else false,
 		fadeIn = 0.02,
@@ -581,6 +626,51 @@ function SoundManager.playGiftSound(ctx: GiftSoundContext): { soundKey: string, 
 		rule = selectedRule,
 		isSpammer = isSpammer,
 	}
+end
+
+function SoundManager.applyDynamicVolumes(volumes: { [string]: any }?)
+	if type(volumes) ~= "table" then
+		return
+	end
+
+	local nextMap: { [string]: number } = {}
+	local keys: { string } = {}
+	for rawKey, rawVal in pairs(volumes) do
+		local num = tonumber(rawVal)
+		if type(rawKey) == "string" and num ~= nil then
+			local normKey = normalizeVolumeKey(rawKey)
+			if normKey ~= "" then
+				nextMap[normKey] = math.clamp(num, 0, 2)
+				table.insert(keys, normKey)
+			end
+		end
+	end
+	table.sort(keys)
+
+	local sigParts: { string } = {}
+	for _, k in ipairs(keys) do
+		table.insert(sigParts, string.format("%s=%.3f", k, nextMap[k]))
+	end
+	local signature = table.concat(sigParts, ",")
+	if signature == lastVolumeSignature then
+		return
+	end
+
+	lastVolumeSignature = signature
+	dynamicVolumes = nextMap
+	print(string.format("[SoundManager] Dynamic volumes synced from .env (%s)", signature))
+
+	if activeBgmPayload ~= nil then
+		local bgmKey = tostring(activeBgmPayload.key or currentBgmKey)
+		local newVol = resolveEffectiveVolume(bgmKey, "Ambient", SOUND_REGISTRY[bgmKey])
+		if math.abs((tonumber(activeBgmPayload.volume) or 0) - newVol) > 0.001 then
+			activeBgmPayload.volume = newVol
+			fireAudioEvent("SetChannelVolume", {
+				channel = "bgm",
+				volume = newVol,
+			})
+		end
+	end
 end
 
 function SoundManager.resetHistory()
