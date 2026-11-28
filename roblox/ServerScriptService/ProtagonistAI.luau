@@ -38,6 +38,7 @@ local pendingOverflowBlocks = 0
 local isTimeFrozen = false
 local isNearMiss = false
 local isRagdolled = false
+local isRecoveringFromRagdoll = false
 local isBeingDragged = false
 
 local ragdollToken = 0
@@ -151,6 +152,14 @@ local function teleportRootToCFrame(targetCF: CFrame)
 	npcModel:PivotTo(targetCF)
 end
 
+local function computeTransitionDuration(blocksDelta: number): number
+	return math.clamp(
+		math.abs(blocksDelta) * (PHYS.TRANSITION_TIME_PER_BLOCK or 0.05),
+		PHYS.TRANSITION_MIN_DURATION or 1.5,
+		PHYS.TRANSITION_MAX_DURATION or 4.0
+	)
+end
+
 local function updateAnimationState()
 	if not humanoid then
 		return
@@ -166,17 +175,38 @@ local function updateAnimationState()
 		return
 	end
 
+	if isRecoveringFromRagdoll then
+		if runTrack and runTrack.IsPlaying then
+			runTrack:Stop(0.05)
+		end
+		if idleTrack then
+			idleTrack.Priority = Enum.AnimationPriority.Action
+			if not idleTrack.IsPlaying then
+				idleTrack:Play(0.05)
+			end
+		end
+		return
+	end
+
 	if isBeingDragged then
 		if idleTrack and idleTrack.IsPlaying then
 			idleTrack:Stop(0.08)
 		end
 		if runTrack then
+			runTrack.Priority = Enum.AnimationPriority.Action
 			if not runTrack.IsPlaying then
-				runTrack:Play(0.08)
+				runTrack:Play(0.05)
 			end
-			runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED)
+			runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 3.2)
 		end
 		return
+	end
+
+	if runTrack then
+		runTrack.Priority = Enum.AnimationPriority.Movement
+	end
+	if idleTrack then
+		idleTrack.Priority = Enum.AnimationPriority.Idle
 	end
 
 	if isTimeFrozen or isFinishCountdownActive or humanoid.WalkSpeed <= 0.5 then
@@ -289,46 +319,111 @@ local function setRagdollEnabled(enabled: boolean)
 		return
 	end
 
-	isRagdolled = enabled
-	for _, motor in ipairs(ragdollMotors) do
-		if motor.Parent then
-			motor.Enabled = not enabled
-		end
-	end
-	for _, socket in ipairs(ragdollConstraints) do
-		if socket.Parent then
-			socket.Enabled = enabled
-		end
-	end
-
-	for _, part in ipairs(npcModel:GetChildren()) do
-		if part:IsA("BasePart") and part ~= rootPart then
-			part.CanCollide = enabled
-		end
-	end
-
 	if enabled then
+		isRagdolled = true
+		isRecoveringFromRagdoll = false
+
+		-- CRITICAL ORDER FIX: lock Humanoid in PlatformStand + Physics BEFORE breaking Motor6D joints
+		-- so legs cannot keep walking or fighting the solver ("Bonecão de Posto" bug)
 		humanoid.AutoRotate = false
 		humanoid.WalkSpeed = 0
+		humanoid:MoveTo(rootPart.Position)
+		pcall(function()
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Running, false)
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.RunningNoPhysics, false)
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+		end)
 		humanoid.PlatformStand = true
 		pcall(function()
 			humanoid:ChangeState(Enum.HumanoidStateType.Physics)
 		end)
-	else
-		humanoid.AutoRotate = true
-		humanoid.PlatformStand = false
-		pcall(function()
-			humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-		end)
-		humanoid.WalkSpeed = if activeCycle == 1 then getActiveCycle1WalkSpeed() else getActiveCycle2WalkSpeed()
+
+		for _, motor in ipairs(ragdollMotors) do
+			if motor.Parent then
+				motor.Enabled = false
+			end
+		end
+		for _, socket in ipairs(ragdollConstraints) do
+			if socket.Parent then
+				socket.Enabled = true
+			end
+		end
+		for _, part in ipairs(npcModel:GetChildren()) do
+			if part:IsA("BasePart") and part ~= rootPart then
+				part.CanCollide = true
+			end
+		end
+
+		updateAnimationState()
+		return
 	end
 
+	-- Rebuild joints, stand upright cleanly, re-enable Humanoid states, and force Idle beat
+	isRagdolled = false
+	isRecoveringFromRagdoll = true
+
+	for _, socket in ipairs(ragdollConstraints) do
+		if socket.Parent then
+			socket.Enabled = false
+		end
+	end
+	for _, motor in ipairs(ragdollMotors) do
+		if motor.Parent then
+			motor.Enabled = true
+		end
+	end
+	for _, part in ipairs(npcModel:GetChildren()) do
+		if part:IsA("BasePart") and part ~= rootPart then
+			part.CanCollide = false
+		end
+	end
+
+	rootPart.AssemblyAngularVelocity = Vector3.zero
+	rootPart.AssemblyLinearVelocity *= PHYS.RAGDOLL_EXIT_VEL_DAMPING
+
+	local refCF = if activeCycle == 1
+		then MapBuilder.getCFrameForBlock(currentBlock)
+		else CFrame.lookAt(rootPart.Position, rootPart.Position + Vector3.new(rootPart.CFrame.LookVector.X, 0, rootPart.CFrame.LookVector.Z).Unit)
+	local standPos = Vector3.new(rootPart.Position.X, math.max(rootPart.Position.Y + 0.5, refCF.Position.Y), rootPart.Position.Z)
+	npcModel:PivotTo(CFrame.lookAt(standPos, standPos + Vector3.new(refCF.LookVector.X, 0, refCF.LookVector.Z)))
+
+	pcall(function()
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.RunningNoPhysics, true)
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
+	end)
+	humanoid.PlatformStand = false
+	humanoid.AutoRotate = true
+	humanoid.WalkSpeed = 0
+	pcall(function()
+		humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+	end)
+
 	updateAnimationState()
+
+	local recoverToken = ragdollToken
+	task.delay(PHYS.RAGDOLL_RECOVER_IDLE_SEC or 0.30, function()
+		if ragdollToken ~= recoverToken or isRagdolled or not humanoid or not rootPart then
+			return
+		end
+		isRecoveringFromRagdoll = false
+		if not isTimeFrozen and not isFinishCountdownActive and not isBeingDragged then
+			humanoid.WalkSpeed = if activeCycle == 1 then getActiveCycle1WalkSpeed() else getActiveCycle2WalkSpeed()
+			if activeCycle == 1 then
+				local lookAhead = math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, currentBlock + SPIRAL_LOOKAHEAD_BLOCKS)
+				humanoid:MoveTo(MapBuilder.getPositionForBlock(lookAhead))
+			end
+		end
+		updateAnimationState()
+	end)
 end
 
 local function cancelActiveDrag()
 	dragToken += 1
 	isBeingDragged = false
+	isRecoveringFromRagdoll = false
 
 	if activeDragConn then
 		activeDragConn:Disconnect()
@@ -370,6 +465,7 @@ end
 
 local function cancelActiveRagdoll()
 	ragdollToken += 1
+	isRecoveringFromRagdoll = false
 
 	if activeRagdollConn then
 		activeRagdollConn:Disconnect()
@@ -870,8 +966,8 @@ function ProtagonistAI.init(mapData: { skyWaypoints: { Vector3 }, arenaPatrolPoi
 	-- Continuous movement loop (Cycle 1 fluid spiral sprint, Cycle 2 PathfindingService arena patrol)
 	task.spawn(function()
 		while true do
-			if isTimeFrozen or isFinishCountdownActive or isRagdolled or isBeingDragged or not rootPart or not humanoid then
-				task.wait(0.1)
+			if isTimeFrozen or isFinishCountdownActive or isRagdolled or isRecoveringFromRagdoll or isBeingDragged or not rootPart or not humanoid then
+				task.wait(0.08)
 				continue
 			end
 
@@ -950,8 +1046,8 @@ function ProtagonistAI.init(mapData: { skyWaypoints: { Vector3 }, arenaPatrolPoi
 
 			updateAnimationState()
 
-			-- Anti-stuck 8s check (paused during TimeFreeze, Ragdoll, Drag & 12s summit countdown)
-			if not isTimeFrozen and not isFinishCountdownActive and not isRagdolled and not isBeingDragged then
+			-- Anti-stuck 8s check (paused during TimeFreeze, Ragdoll, Recovery, Drag & 12s summit countdown)
+			if not isTimeFrozen and not isFinishCountdownActive and not isRagdolled and not isRecoveringFromRagdoll and not isBeingDragged then
 				local moved = (rootPart.Position - lastProgressPos).Magnitude
 				if moved >= GameConfig.ANTI_STUCK_MIN_DISTANCE then
 					lastProgressPos = rootPart.Position
@@ -1059,7 +1155,11 @@ function ProtagonistAI.dragBlocks(
 	local skipCountdown = options ~= nil and options.skipCountdown == true
 	local blocksPerStage = GameConfig.CYCLE1_TOTAL_BLOCKS
 	local totalStages = GameConfig.CYCLE1_STAGES
-	local totalDuration = math.clamp((options and options.duration) or (0.85 + delta * 0.0018), PHYS.DRAG_MIN_DURATION, PHYS.DRAG_MAX_DURATION)
+	local totalDuration = math.clamp(
+		(options and options.duration) or computeTransitionDuration(delta),
+		PHYS.TRANSITION_MIN_DURATION or 1.5,
+		PHYS.TRANSITION_MAX_DURATION or 4.0
+	)
 
 	if skipCountdown and isFinishCountdownActive then
 		isFinishCountdownActive = false
@@ -1223,6 +1323,11 @@ function ProtagonistAI.dragBlocks(
 			if options and options.onStep then
 				options.onStep(curFloat, rootPart.Position)
 			end
+			if runTrack and not runTrack.IsPlaying then
+				runTrack.Priority = Enum.AnimationPriority.Action
+				runTrack:Play(0.05)
+				runTrack:AdjustSpeed(PHYS.DRAG_RUN_ANIM_SPEED or 3.2)
+			end
 		end)
 
 		tween.Completed:Connect(function()
@@ -1342,10 +1447,10 @@ function ProtagonistAI.pushBlocks(
 	if delta > 0 then
 		ProtagonistAI.dragBlocks(delta, donor, {
 			skipCountdown = if options then options.skipCountdown else false,
-			duration = math.clamp(0.7 + delta * 0.0016, 0.7, 3.0),
+			duration = computeTransitionDuration(delta),
 		})
 	else
-		ProtagonistAI.applySabotageImpact(delta, donor, 1.4, 85)
+		ProtagonistAI.applySabotageImpact(delta, donor, computeTransitionDuration(delta), 85)
 	end
 end
 
@@ -1379,7 +1484,11 @@ function ProtagonistAI.applySabotageImpact(
 	local myToken = ragdollToken
 	activeRagdollCleanupCb = onDone
 
-	local dropDur = math.clamp(ragdollDuration or 1.4, 0.65, 3.6)
+	local dropDur = math.clamp(
+		ragdollDuration or computeTransitionDuration(blocksDelta),
+		PHYS.TRANSITION_MIN_DURATION or 1.5,
+		PHYS.TRANSITION_MAX_DURATION or 4.0
+	)
 	local scaledImpulse = (impulseSpeed or 80) * (MULT.KNOCKBACK_IMPULSE or 1.0)
 	local initialSpeed = math.clamp(scaledImpulse, 25, 260)
 	local totalMass = getTotalCharacterMass()
@@ -1449,7 +1558,9 @@ function ProtagonistAI.applySabotageImpact(
 	local targetBlock = totalGlobal % blocksPerStage
 
 	local startCF = MapBuilder.getCFrameForBlock(currentBlock)
-	rootPart.AssemblyLinearVelocity = -startCF.LookVector * initialSpeed + Vector3.new(0, PHYS.RAGDOLL_UPWARD_POP, 0)
+	local avgNeededSpeed = (effectiveDrop * GameConfig.BLOCK_STEP_DEPTH) / math.max(0.5, dropDur)
+	local launchSpeed = math.clamp(avgNeededSpeed * 1.05, PHYS.RAGDOLL_MIN_SPEED, math.min(initialSpeed, PHYS.RAGDOLL_MAX_SPEED))
+	rootPart.AssemblyLinearVelocity = -startCF.LookVector * launchSpeed + Vector3.new(0, PHYS.RAGDOLL_UPWARD_POP, 0)
 	rootPart.AssemblyAngularVelocity = startCF.RightVector * PHYS.RAGDOLL_SPIN_SPEED + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
 
 	local startTime = os.clock()
@@ -1486,11 +1597,6 @@ function ProtagonistAI.applySabotageImpact(
 		end
 
 		setRagdollEnabled(false)
-
-		if humanoid and rootPart and not isTimeFrozen then
-			local lookAhead = math.min(blocksPerStage, currentBlock + SPIRAL_LOOKAHEAD_BLOCKS)
-			humanoid:MoveTo(MapBuilder.getPositionForBlock(lookAhead))
-		end
 
 		if cleanup then
 			pcall(cleanup)

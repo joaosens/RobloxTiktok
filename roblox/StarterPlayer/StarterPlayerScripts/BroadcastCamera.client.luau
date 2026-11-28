@@ -1,6 +1,8 @@
+local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -14,6 +16,100 @@ local shakeIntensity = 0
 local zoomBonus = 0
 local countdownZoomBonus = 0
 local cameraInitialized = false
+
+local existingAudioFolder = SoundService:FindFirstChild("BrainrotClientAudio")
+if existingAudioFolder then
+	existingAudioFolder:Destroy()
+end
+
+local clientAudioFolder = Instance.new("Folder")
+clientAudioFolder.Name = "BrainrotClientAudio"
+clientAudioFolder.Parent = SoundService
+
+local channelSounds: { [string]: Sound } = {}
+
+local function playClientOneShot(soundId: string, volume: number, pitch: number)
+	if type(soundId) ~= "string" or soundId == "" then
+		return
+	end
+	local sound = Instance.new("Sound")
+	sound.Name = "ClientOneShot"
+	sound.SoundId = soundId
+	sound.Volume = math.clamp(volume, 0, 2)
+	sound.PlaybackSpeed = math.clamp(pitch, 0.25, 3.0)
+	sound.Looped = false
+	sound.Parent = clientAudioFolder
+
+	local ok = pcall(function()
+		SoundService:PlayLocalSound(sound)
+	end)
+	if not ok then
+		pcall(function()
+			sound:Play()
+		end)
+	end
+
+	local destroyed = false
+	sound.Ended:Connect(function()
+		if not destroyed then
+			destroyed = true
+			sound:Destroy()
+		end
+	end)
+	Debris:AddItem(sound, 8.0)
+end
+
+local function stopClientChannel(channel: string, fadeOut: number?)
+	local existing = channelSounds[channel]
+	if not existing then
+		return
+	end
+	channelSounds[channel] = nil
+	if existing.Parent then
+		local dur = math.max(0.05, fadeOut or 0.25)
+		TweenService:Create(existing, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Volume = 0,
+		}):Play()
+		Debris:AddItem(existing, dur + 0.08)
+	end
+end
+
+local function startClientChannel(
+	channel: string,
+	soundId: string,
+	volume: number,
+	pitch: number,
+	looped: boolean,
+	fadeIn: number?
+)
+	if type(soundId) ~= "string" or soundId == "" then
+		stopClientChannel(channel, fadeIn)
+		return
+	end
+
+	stopClientChannel(channel, 0.15)
+
+	local targetVol = math.clamp(volume, 0, 2)
+	local fadeDur = tonumber(fadeIn) or 0
+	local sound = Instance.new("Sound")
+	sound.Name = "ClientChannel_" .. channel
+	sound.SoundId = soundId
+	sound.PlaybackSpeed = math.clamp(pitch, 0.25, 3.0)
+	sound.Looped = looped
+	sound.Volume = if fadeDur > 0 then 0 else targetVol
+	sound.Parent = clientAudioFolder
+	channelSounds[channel] = sound
+
+	pcall(function()
+		sound:Play()
+	end)
+
+	if fadeDur > 0 then
+		TweenService:Create(sound, TweenInfo.new(fadeDur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Volume = targetVol,
+		}):Play()
+	end
+end
 
 -- High-impact 12s Summit Countdown HUD (9:16 TikTok OBS friendly)
 local localPlayer = Players.LocalPlayer
@@ -121,7 +217,24 @@ local function pulseHud(peakScale: number)
 end
 
 broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string]: any }?)
-	if eventName == "CameraShake" and data then
+	if eventName == "PlaySound" and data then
+		playClientOneShot(
+			tostring(data.soundId or ""),
+			tonumber(data.volume) or 0.75,
+			tonumber(data.pitch) or 1.0
+		)
+	elseif eventName == "StartLoopSound" and data then
+		startClientChannel(
+			tostring(data.channel or "sfx"),
+			tostring(data.soundId or ""),
+			tonumber(data.volume) or 0.55,
+			tonumber(data.pitch) or 1.0,
+			data.looped == true,
+			tonumber(data.fadeIn)
+		)
+	elseif eventName == "StopLoopSound" and data then
+		stopClientChannel(tostring(data.channel or "sfx"), tonumber(data.fadeOut))
+	elseif eventName == "CameraShake" and data then
 		shakeIntensity = math.max(shakeIntensity, tonumber(data.intensity) or 0.5)
 	elseif eventName == "TimeFreeze" and data then
 		local dur = tonumber(data.duration) or (GameConfig.PHYSICS.TIME_FREEZE_DEFAULT_MS / 1000)
@@ -211,8 +324,6 @@ RunService.RenderStepped:Connect(function(dt: number)
 	camera.CameraType = Enum.CameraType.Scriptable
 
 	local rootPos = root.Position
-	local head = npc:FindFirstChild("Head") :: BasePart?
-	local facePos = if head then head.Position else (rootPos + Vector3.new(0, 1.8, 0))
 	local spiralCenter = GameConfig.SPIRAL_CENTER
 	local radialRaw = Vector3.new(rootPos.X - spiralCenter.X, 0, rootPos.Z - spiralCenter.Z)
 	local radialDist = radialRaw.Magnitude
@@ -224,22 +335,28 @@ RunService.RenderStepped:Connect(function(dt: number)
 		local outward = if radialDist > 0.01 then radialRaw.Unit else Vector3.new(1, 0, 0)
 		local tangentForward = Vector3.yAxis:Cross(outward).Unit
 		local activeZoom = math.max(zoomBonus, countdownZoomBonus)
-		local zoomScale = math.clamp(1 - (activeZoom / 24), 0.58, 1.0)
+		local zoomScale = math.clamp(1 - (activeZoom / 28), 0.62, 1.0)
 
-		local forwardOffset = CAM.FORWARD_OFFSET * zoomScale
+		local behindOffset = CAM.BEHIND_OFFSET * zoomScale
 		local sideOffset = CAM.SIDE_OFFSET * zoomScale
 		local heightOffset = CAM.HEIGHT_OFFSET * zoomScale
 
 		desiredPos = rootPos
-			+ tangentForward * forwardOffset
-			+ outward * sideOffset
+			- tangentForward * behindOffset
 			+ Vector3.new(0, heightOffset, 0)
+			+ outward * sideOffset
 
-		lookTarget = facePos - tangentForward * CAM.LOOK_BACK_BIAS - outward * CAM.LOOK_INWARD_BIAS
+		lookTarget = rootPos
+			+ tangentForward * CAM.LOOK_AHEAD_OFFSET
+			+ Vector3.new(0, CAM.LOOK_UP_OFFSET, 0)
 	else
-		local offsetDistance = 17 - zoomBonus
-		desiredPos = rootPos + root.CFrame.LookVector * offsetDistance + root.CFrame.RightVector * 8.5 + Vector3.new(0, 5.5, 0)
-		lookTarget = facePos - root.CFrame.LookVector * CAM.LOOK_BACK_BIAS
+		local backDist = math.max(12, CAM.BEHIND_OFFSET - zoomBonus * 0.6)
+		desiredPos = rootPos
+			- root.CFrame.LookVector * backDist
+			+ Vector3.new(0, CAM.HEIGHT_OFFSET, 0)
+		lookTarget = rootPos
+			+ root.CFrame.LookVector * CAM.LOOK_AHEAD_OFFSET
+			+ Vector3.new(0, CAM.LOOK_UP_OFFSET, 0)
 	end
 
 	if shakeIntensity > 0.01 then

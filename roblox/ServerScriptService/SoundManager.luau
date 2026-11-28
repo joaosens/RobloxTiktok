@@ -1,8 +1,5 @@
-local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local SoundService = game:GetService("SoundService")
-local TweenService = game:GetService("TweenService")
-local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("GameConfig"))
 
@@ -30,18 +27,15 @@ local SoundManager = {}
 local AUDIO = GameConfig.AUDIO
 local COOLDOWNS = AUDIO.COOLDOWNS
 local THRESHOLDS = AUDIO.THRESHOLDS
-local ROLLOFF = AUDIO.ROLLOFF
 local SOUND_REGISTRY: { [string]: SoundSpec } = AUDIO.SOUNDS
 local GIFT_SOUND_ARRAYS: { [string]: { string } } = AUDIO.GIFT_SOUND_ARRAYS
 local OVERRIDES = AUDIO.OVERRIDE_ARRAYS
 
 local initialized = false
 local audioRootFolder: Folder? = nil
-local currentBgmSound: Sound? = nil
+local cachedBroadcastEvent: RemoteEvent? = nil
 local currentBgmKey: string = ""
-local activeDragLoopSound: Sound? = nil
-local activeRagdollSound: Sound? = nil
-local activeRagdollAnchor: BasePart? = nil
+local activeBgmPayload: { [string]: any }? = nil
 local ragdollSoundToken = 0
 
 local consecutiveSabotageCount = 0
@@ -50,6 +44,29 @@ local consecutiveDonorCount = 0
 local dragLoopToggle = false
 local lastStepUpTime = 0
 local lastStepDownTime = 0
+
+local function getBroadcastEvent(): RemoteEvent?
+	if cachedBroadcastEvent and cachedBroadcastEvent.Parent then
+		return cachedBroadcastEvent
+	end
+	local remotes = ReplicatedStorage:FindFirstChild("BrainrotRemotes")
+	if not remotes then
+		return nil
+	end
+	local ev = remotes:FindFirstChild("BroadcastEvent")
+	if ev and ev:IsA("RemoteEvent") then
+		cachedBroadcastEvent = ev
+		return ev
+	end
+	return nil
+end
+
+local function fireAudioEvent(eventName: string, payload: { [string]: any })
+	local ev = getBroadcastEvent()
+	if ev then
+		ev:FireAllClients(eventName, payload)
+	end
+end
 
 local function isValidRobloxSoundId(id: string?): boolean
 	if type(id) ~= "string" then
@@ -111,61 +128,17 @@ local function playGlobalOneShot(key: string, pitchOverride: number?, volumeOver
 		return
 	end
 
-	local sound = Instance.new("Sound")
-	sound.Name = "BrainrotOneShot_" .. key
-	sound.SoundId = soundId
-	sound.Volume = volumeOverride or (if spec then spec.volume else 0.75)
-	sound.PlaybackSpeed = pitchOverride or (if spec and spec.pitch then spec.pitch else 1.0)
-	sound.Looped = false
-	sound.Parent = SoundService
-
-	local played = pcall(function()
-		sound:Play()
-	end)
-	if not played then
-		sound:Destroy()
-		return
-	end
-
-	local destroyed = false
-	sound.Ended:Connect(function()
-		if not destroyed then
-			destroyed = true
-			sound:Destroy()
-		end
-	end)
-	Debris:AddItem(sound, 8.0)
+	fireAudioEvent("PlaySound", {
+		key = key,
+		soundId = soundId,
+		volume = volumeOverride or (if spec then spec.volume else 0.75),
+		pitch = pitchOverride or (if spec and spec.pitch then spec.pitch else 1.0),
+	})
 end
 
-local function playSpatialOneShot(pos: Vector3, key: string, pitchOverride: number?, volumeOverride: number?)
-	local soundId, spec = resolveSoundSpec(key)
-	if not soundId then
-		return
-	end
-
-	local anchor = Instance.new("Part")
-	anchor.Name = "BrainrotSpatialSfx_" .. key
-	anchor.Anchored = true
-	anchor.CanCollide = false
-	anchor.CanTouch = false
-	anchor.Transparency = 1
-	anchor.Size = Vector3.new(1, 1, 1)
-	anchor.CFrame = CFrame.new(pos)
-	anchor.Parent = Workspace
-
-	local sound = Instance.new("Sound")
-	sound.SoundId = soundId
-	sound.Volume = volumeOverride or (if spec then spec.volume else 0.75)
-	sound.PlaybackSpeed = pitchOverride or (if spec and spec.pitch then spec.pitch else 1.0)
-	sound.RollOffMode = Enum.RollOffMode.InverseTapered
-	sound.RollOffMinDistance = ROLLOFF.SPATIAL_MIN
-	sound.RollOffMaxDistance = ROLLOFF.SPATIAL_MAX
-	sound.Parent = anchor
-
-	pcall(function()
-		sound:Play()
-	end)
-	Debris:AddItem(anchor, 4.5)
+local function playSpatialOneShot(_pos: Vector3?, key: string, pitchOverride: number?, volumeOverride: number?)
+	-- Route to Client local sound so Scriptable broadcast camera always hears steps & impacts clearly
+	playGlobalOneShot(key, pitchOverride, volumeOverride)
 end
 
 local function pickRandom(arr: { string }): string
@@ -199,47 +172,47 @@ function SoundManager.init()
 		end
 	end
 
+	Players.PlayerAdded:Connect(function(player: Player)
+		if activeBgmPayload then
+			local ev = getBroadcastEvent()
+			if ev then
+				ev:FireClient(player, "StartLoopSound", activeBgmPayload)
+			end
+		end
+	end)
+
 	SoundManager.setCycleBgm(1)
-	print("[SoundManager] Audio engine initialized.")
+	print("[SoundManager] Audio engine initialized (Client-routed).")
 end
 
 function SoundManager.setCycleBgm(cycle: number)
 	local targetKey = if cycle == 2 then "Phonk-Mix" else "Kawaii-Mix"
-	if currentBgmKey == targetKey and currentBgmSound and currentBgmSound.IsPlaying then
+	if currentBgmKey == targetKey and activeBgmPayload ~= nil then
 		return
 	end
 	currentBgmKey = targetKey
 
-	if currentBgmSound then
-		local oldBgm = currentBgmSound
-		currentBgmSound = nil
-		TweenService:Create(oldBgm, TweenInfo.new(COOLDOWNS.BGM_FADE_OUT_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Volume = 0,
-		}):Play()
-		Debris:AddItem(oldBgm, COOLDOWNS.BGM_FADE_OUT_SEC + 0.1)
-	end
-
 	local soundId, spec = resolveSoundSpec(targetKey)
 	print(string.format("[SoundManager] BGM Cycle %d -> %s (hasAsset=%s)", cycle, targetKey, tostring(soundId ~= nil)))
 	if not soundId then
+		activeBgmPayload = nil
+		fireAudioEvent("StopLoopSound", {
+			channel = "bgm",
+			fadeOut = COOLDOWNS.BGM_FADE_OUT_SEC,
+		})
 		return
 	end
 
-	local targetVol = if spec then spec.volume else 0.16
-	local bgm = Instance.new("Sound")
-	bgm.Name = "BrainrotActiveBGM_" .. targetKey
-	bgm.SoundId = soundId
-	bgm.Volume = 0
-	bgm.Looped = true
-	bgm.Parent = SoundService
-	currentBgmSound = bgm
-
-	pcall(function()
-		bgm:Play()
-	end)
-	TweenService:Create(bgm, TweenInfo.new(COOLDOWNS.BGM_FADE_IN_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Volume = targetVol,
-	}):Play()
+	activeBgmPayload = {
+		channel = "bgm",
+		key = targetKey,
+		soundId = soundId,
+		volume = if spec then spec.volume else 0.16,
+		pitch = if spec and spec.pitch then spec.pitch else 1.0,
+		looped = true,
+		fadeIn = COOLDOWNS.BGM_FADE_IN_SEC,
+	}
+	fireAudioEvent("StartLoopSound", activeBgmPayload :: { [string]: any })
 end
 
 function SoundManager.playStepUp(pos: Vector3)
@@ -248,7 +221,7 @@ function SoundManager.playStepUp(pos: Vector3)
 		return
 	end
 	lastStepUpTime = now
-	local pitch = 1.04 + math.random() * 0.18
+	local pitch = 1.08 + math.random() * 0.22
 	playSpatialOneShot(pos, "Arcade-UX-Up", pitch)
 end
 
@@ -258,24 +231,20 @@ function SoundManager.playStepDown(pos: Vector3)
 		return
 	end
 	lastStepDownTime = now
-	local pitch = 0.68 + math.random() * 0.16
+	local pitch = 0.66 + math.random() * 0.16
 	playSpatialOneShot(pos, "Arcade-UX-Down", pitch)
 end
 
-function SoundManager.playPathComplete(pos: Vector3?)
+function SoundManager.playPathComplete(_pos: Vector3?)
 	print("[SoundManager] PathComplete -> Respect-GTA")
 	playGlobalOneShot("Respect-GTA", 1.0)
-	if pos then
-		playSpatialOneShot(pos, "Respect-GTA", 1.0, 0.35)
-	end
 end
 
 function SoundManager.playPunchImpact(pos: Vector3)
 	playSpatialOneShot(pos, "Punch")
 end
 
-function SoundManager.startDragLoop(parentPart: BasePart?)
-	SoundManager.stopDragLoop()
+function SoundManager.startDragLoop(_parentPart: BasePart?)
 	dragLoopToggle = not dragLoopToggle
 	local chosenKey = if dragLoopToggle then "Cartoon-Running-Loop" else "SuperSayan-Aura-Loop"
 	print(string.format("[SoundManager] DragLoop=%s", chosenKey))
@@ -285,54 +254,33 @@ function SoundManager.startDragLoop(parentPart: BasePart?)
 		return
 	end
 
-	local loopSound = Instance.new("Sound")
-	loopSound.Name = "BrainrotDragLoop_" .. chosenKey
-	loopSound.SoundId = soundId
-	loopSound.Volume = if spec then spec.volume else 0.52
-	loopSound.Looped = true
-	loopSound.RollOffMode = Enum.RollOffMode.InverseTapered
-	loopSound.RollOffMinDistance = ROLLOFF.DRAG_MIN
-	loopSound.RollOffMaxDistance = ROLLOFF.DRAG_MAX
-	loopSound.Parent = parentPart or SoundService
-	activeDragLoopSound = loopSound
-
-	pcall(function()
-		loopSound:Play()
-	end)
+	fireAudioEvent("StartLoopSound", {
+		channel = "drag",
+		key = chosenKey,
+		soundId = soundId,
+		volume = if spec then spec.volume else 0.50,
+		pitch = if spec and spec.pitch then spec.pitch else 1.45,
+		looped = true,
+		fadeIn = 0.05,
+	})
 end
 
 function SoundManager.stopDragLoop()
-	local loopSound = activeDragLoopSound
-	if not loopSound then
-		return
-	end
-	activeDragLoopSound = nil
-	if loopSound.Parent then
-		TweenService:Create(loopSound, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Volume = 0,
-		}):Play()
-		Debris:AddItem(loopSound, 0.25)
-	end
+	fireAudioEvent("StopLoopSound", {
+		channel = "drag",
+		fadeOut = 0.22,
+	})
 end
 
 function SoundManager.stopRagdollFall()
 	ragdollSoundToken += 1
-	local snd = activeRagdollSound
-	local anchor = activeRagdollAnchor
-	activeRagdollSound = nil
-	activeRagdollAnchor = nil
-
-	if snd and snd.Parent then
-		TweenService:Create(snd, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Volume = 0,
-		}):Play()
-	end
-	if anchor and anchor.Parent then
-		Debris:AddItem(anchor, 0.35)
-	end
+	fireAudioEvent("StopLoopSound", {
+		channel = "ragdoll",
+		fadeOut = 0.25,
+	})
 end
 
-function SoundManager.playRagdollFall(originPos: Vector3)
+function SoundManager.playRagdollFall(_originPos: Vector3)
 	SoundManager.stopRagdollFall()
 	local myToken = ragdollSoundToken
 
@@ -342,34 +290,18 @@ function SoundManager.playRagdollFall(originPos: Vector3)
 		return
 	end
 
-	local anchor = Instance.new("Part")
-	anchor.Name = "BrainrotRagdollScreamAnchor"
-	anchor.Anchored = true
-	anchor.CanCollide = false
-	anchor.CanTouch = false
-	anchor.Transparency = 1
-	anchor.Size = Vector3.new(1, 1, 1)
-	anchor.CFrame = CFrame.new(originPos)
-	anchor.Parent = Workspace
-
-	local snd = Instance.new("Sound")
-	snd.Name = "RagdollScream"
-	snd.SoundId = soundId
-	snd.Volume = if spec then spec.volume else 0.90
-	snd.RollOffMode = Enum.RollOffMode.InverseTapered
-	snd.RollOffMinDistance = ROLLOFF.RAGDOLL_MIN
-	snd.RollOffMaxDistance = ROLLOFF.RAGDOLL_MAX
-	snd.Parent = anchor
-
-	activeRagdollAnchor = anchor
-	activeRagdollSound = snd
-
-	pcall(function()
-		snd:Play()
-	end)
+	fireAudioEvent("StartLoopSound", {
+		channel = "ragdoll",
+		key = "AIIIIIII-Estourado",
+		soundId = soundId,
+		volume = if spec then spec.volume else 0.85,
+		pitch = if spec and spec.pitch then spec.pitch else 0.65,
+		looped = if spec and spec.looped ~= nil then spec.looped else false,
+		fadeIn = 0.02,
+	})
 
 	task.delay(COOLDOWNS.RAGDOLL_FALL_MAX_SEC, function()
-		if ragdollSoundToken == myToken and activeRagdollAnchor == anchor then
+		if ragdollSoundToken == myToken then
 			SoundManager.stopRagdollFall()
 		end
 	end)

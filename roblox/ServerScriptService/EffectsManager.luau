@@ -38,6 +38,14 @@ local function scaleHpDelta(rawHp: number): number
 	return math.round(rawHp * (MULT.HP or 1.0))
 end
 
+local function computeEventDuration(stepsDelta: number): number
+	return math.clamp(
+		math.abs(stepsDelta) * (PHYS.TRANSITION_TIME_PER_BLOCK or 0.05),
+		PHYS.TRANSITION_MIN_DURATION or 1.5,
+		PHYS.TRANSITION_MAX_DURATION or 4.0
+	)
+end
+
 local function isValidTextureId(tex: string?): boolean
 	if type(tex) ~= "string" then
 		return false
@@ -360,11 +368,38 @@ local function attachBrainrotBillboard(
 	deltaLbl.Parent = bg
 end
 
--- Auto-scale incongruent Brainrot3D models to a standardized humanoid height without adding punch animations
-function EffectsManager.ScaleBrainrot(model: Model, targetSize: number): (Model?, BasePart?, Vector3?)
+-- Auto-scale incongruent Brainrot3D assets (Model, MeshPart/BasePart, or Folder) cleanly and weld to BrainrotMoverRoot
+function EffectsManager.ScaleBrainrot(templateOrModel: Instance, targetSize: number): (Model?, BasePart?, Vector3?)
+	local model: Model
+	if templateOrModel:IsA("Model") then
+		model = templateOrModel
+	elseif templateOrModel:IsA("BasePart") then
+		model = Instance.new("Model")
+		model.Name = templateOrModel.Name
+		templateOrModel.Parent = model
+	elseif templateOrModel:IsA("Folder") then
+		model = Instance.new("Model")
+		model.Name = templateOrModel.Name
+		for _, child in ipairs(templateOrModel:GetChildren()) do
+			child.Parent = model
+		end
+		templateOrModel:Destroy()
+	else
+		return nil, nil, nil
+	end
+
 	local partList: { BasePart } = {}
 	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("Script") or desc:IsA("LocalScript") or desc:IsA("AnimationController") or desc:IsA("Animator") then
+		if desc:IsA("Script")
+			or desc:IsA("LocalScript")
+			or desc:IsA("Humanoid")
+			or desc:IsA("AnimationController")
+			or desc:IsA("Animator")
+			or desc:IsA("JointInstance")
+			or desc:IsA("WeldConstraint")
+			or desc:IsA("Constraint")
+			or desc:IsA("BodyMover")
+		then
 			desc:Destroy()
 		elseif desc:IsA("BasePart") then
 			table.insert(partList, desc)
@@ -379,12 +414,16 @@ function EffectsManager.ScaleBrainrot(model: Model, targetSize: number): (Model?
 		return model:GetExtentsSize()
 	end)
 	if not okExtents or not extents then
+		local _, boxSize = model:GetBoundingBox()
+		extents = boxSize
+	end
+	if not extents then
 		return nil, nil, nil
 	end
 
 	local refAxis = math.max(extents.Y, math.max(extents.X, extents.Z) * 0.65, 0.01)
 	local desiredSize = math.max(1.5, tonumber(targetSize) or 6.0)
-	local scaleFactor = math.clamp(desiredSize / refAxis, 0.05, 50.0)
+	local scaleFactor = math.clamp(desiredSize / refAxis, 0.02, 50.0)
 	pcall(function()
 		model:ScaleTo(model:GetScale() * scaleFactor)
 	end)
@@ -470,6 +509,20 @@ local function createBrainrotPlaceholder(
 	return model, body, bodySize
 end
 
+local function findBrainrotTemplate(modelFolder: Instance, modelName: string): Instance?
+	local exact = modelFolder:FindFirstChild(modelName)
+	if exact then
+		return exact
+	end
+	local targetLower = string.lower(modelName)
+	for _, child in ipairs(modelFolder:GetChildren()) do
+		if string.lower(child.Name) == targetLower then
+			return child
+		end
+	end
+	return nil
+end
+
 local function spawnBrainrotActor(
 	entry: { [string]: any },
 	spawnCFrame: CFrame,
@@ -477,9 +530,9 @@ local function spawnBrainrotActor(
 ): (Model, BasePart)
 	local modelFolder = ReplicatedStorage:FindFirstChild("Brainrot3D")
 	local modelName = tostring(entry.modelName or "")
-	local template = if modelFolder and modelName ~= "" then modelFolder:FindFirstChild(modelName) else nil
+	local template = if modelFolder and modelName ~= "" then findBrainrotTemplate(modelFolder, modelName) else nil
 
-	if template and template:IsA("Model") then
+	if template and (template:IsA("Model") or template:IsA("BasePart") or template:IsA("Folder")) then
 		local cloned = template:Clone()
 		local scaledModel, moverRoot, scaledSize = EffectsManager.ScaleBrainrot(cloned, tonumber(entry.targetSize) or 6.0)
 		if scaledModel and moverRoot and scaledSize then
@@ -490,6 +543,10 @@ local function spawnBrainrotActor(
 		else
 			cloned:Destroy()
 		end
+	end
+
+	if modelName ~= "" then
+		warn(string.format("[EffectsManager] Brainrot3D/%s missing or empty (0 BaseParts); using neon fallback.", modelName))
 	end
 
 	local fallbackModel, fallbackRoot = createBrainrotPlaceholder(entry, spawnCFrame, stepsDelta)
@@ -663,7 +720,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				ProtagonistAI.applySabotageImpact(
 					stepsDelta,
 					action.user,
-					entry.ragdollDuration or 3.2,
+					computeEventDuration(stepsDelta),
 					entry.impulseSpeed or 160,
 					function(floatBlock: number)
 						if actorModel.Parent then
@@ -675,7 +732,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				)
 			else
 				ProtagonistAI.applyDamage(math.abs(scaleHpDelta(tonumber(action.hpDelta) or entry.hpDelta or 50)))
-				ProtagonistAI.applySabotageImpact(0, action.user, 1.0, 95, nil, cleanupSabotage)
+				ProtagonistAI.applySabotageImpact(0, action.user, computeEventDuration(stepsDelta), 95, nil, cleanupSabotage)
 			end
 		else
 			SoundManager.startDragLoop(root)
@@ -693,7 +750,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 			if telemetry.cycle == 1 then
 				ProtagonistAI.dragBlocks(stepsDelta, action.user, {
 					skipCountdown = entry.skipCountdown == true,
-					duration = tonumber(entry.dragDuration) or 3.2,
+					duration = computeEventDuration(stepsDelta),
 					onStep = function(floatBlock: number)
 						if actorModel.Parent then
 							local behindCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - PHYS.DRAG_BRAINROT_BEHIND_BLOCKS))
@@ -779,7 +836,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 
 			ProtagonistAI.dragBlocks(stepsDelta, action.user, {
 				skipCountdown = entry.skipCountdown == true,
-				duration = tonumber(entry.dragDuration) or 1.6,
+				duration = computeEventDuration(stepsDelta),
 				onStep = function(floatBlock: number)
 					if actorModel.Parent then
 						local followCF = MapBuilder.getCFrameForBlock(math.max(0, floatBlock - PHYS.DRAG_BRAINROT_BEHIND_BLOCKS))
@@ -800,7 +857,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			end)
 		end
 	else
-		-- MAL: Spawn static-pose Brainrot in front, rush into collision, trigger VectorForce Ragdoll!
+		-- MAL: Spawn Brainrot in front, rush into collision, trigger VectorForce Ragdoll!
 		local spawnCF = if telemetry.cycle == 1
 			then (function()
 				local frontCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, telemetry.currentBlock + PHYS.SABOTAGE_SPAWN_AHEAD_BLOCKS))
@@ -812,11 +869,13 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 		local stopActorVfx = attachLoopVfx(actorMover, vfxName)
 
 		local impactCF = CFrame.lookAt(root.Position + root.CFrame.LookVector * 2.4 + Vector3.new(0, 0.8, 0), root.Position)
-		TweenService:Create(actorMover, TweenInfo.new(PHYS.SABOTAGE_LUNGE_DURATION_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		local lungeTween = TweenService:Create(actorMover, TweenInfo.new(PHYS.SABOTAGE_LUNGE_DURATION_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 			CFrame = impactCF,
-		}):Play()
+		})
+		lungeTween:Play()
 
 		task.delay(math.max(0.05, PHYS.SABOTAGE_LUNGE_DURATION_SEC - 0.01), function()
+			lungeTween:Cancel()
 			if not root.Parent then
 				stopActorVfx()
 				if actorModel.Parent then
@@ -842,7 +901,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 				ProtagonistAI.applySabotageImpact(
 					stepsDelta,
 					action.user,
-					entry.ragdollDuration or 1.25,
+					computeEventDuration(stepsDelta),
 					entry.impulseSpeed or 75,
 					function(floatBlock: number)
 						if actorModel.Parent then
@@ -854,7 +913,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 				)
 			else
 				ProtagonistAI.applyDamage(math.abs(hpDelta))
-				ProtagonistAI.applySabotageImpact(0, action.user, 0.75, 65, nil, cleanupSabotage)
+				ProtagonistAI.applySabotageImpact(0, action.user, computeEventDuration(stepsDelta), 65, nil, cleanupSabotage)
 			end
 		end)
 	end
