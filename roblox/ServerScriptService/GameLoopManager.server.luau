@@ -64,7 +64,7 @@ local function enterCycle2()
 	print("[GameLoop] Entered Cycle 2 - Boss Rush (900s)")
 end
 
--- Divine Holy-Pillar VFX + Respect-GTA audio every time a 1,500-block stage path is completed
+-- Divine Holy-Pillar VFX + Fatality audio every time a 1,500-block stage path is completed
 ProtagonistAI.setPathCompleteHandler(function(_completedStage: number, pos: Vector3)
 	EffectsManager.spawnHolyPillar(ProtagonistAI.getRootPart())
 	SoundManager.playPathComplete(pos)

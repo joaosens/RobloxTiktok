@@ -144,13 +144,35 @@ local function getActiveCycle2WalkSpeed(): number
 	return GameConfig.CYCLE2_WALK_SPEED + getActiveSpeedBonus()
 end
 
+local function ensurePortalPassable()
+	local world = Workspace:FindFirstChild("BrainrotWorld")
+	local sky = if world then world:FindFirstChild("SkyPath") else nil
+	if not sky then
+		return
+	end
+	for _, desc in ipairs(sky:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			local lower = string.lower(desc.Name)
+			if desc.Name == "HeavenFrontWall"
+				or string.match(desc.Name, "^Arch") ~= nil
+				or string.find(lower, "portal", 1, true) ~= nil
+				or string.find(lower, "door", 1, true) ~= nil
+			then
+				desc.CanCollide = false
+			end
+		end
+	end
+end
+
 local function teleportRootToCFrame(targetCF: CFrame)
 	if not rootPart or not npcModel then
 		return
 	end
 	rootPart.AssemblyLinearVelocity = Vector3.zero
 	rootPart.AssemblyAngularVelocity = Vector3.zero
-	npcModel:PivotTo(targetCF)
+	local safeCF = targetCF + Vector3.new(0, 0.5, 0)
+	npcModel:PivotTo(safeCF)
+	rootPart.CFrame = safeCF
 end
 
 local function computeOnRailsDuration(blockCount: number): number
@@ -793,24 +815,32 @@ function ProtagonistAI.startFinishCountdown(stageOverride: number?)
 			return
 		end
 
-		-- Full 12 seconds survived unbroken -> trigger Holy-Pillar + Respect-GTA and complete stage
+		-- Full 12 seconds survived unbroken -> trigger Holy-Pillar + Fatality + PowerUp and complete stage
 		local overflow = pendingOverflowBlocks
 		pendingOverflowBlocks = 0
 		isFinishCountdownActive = false
 		finishCountdownRemaining = 0
+		ensurePortalPassable()
 		if highlight then
 			highlight.Enabled = false
 		end
 		if rootPart and not isTimeFrozen then
 			rootPart.Anchored = false
 		end
-		if humanoid and not isTimeFrozen then
-			humanoid.WalkSpeed = getActiveCycle1WalkSpeed()
+		if humanoid then
+			humanoid.PlatformStand = false
+			humanoid.AutoRotate = true
+			if not isTimeFrozen then
+				humanoid.WalkSpeed = getActiveCycle1WalkSpeed()
+			end
 		end
 		updateAnimationState()
 
 		if onPathCompleteCallback and rootPart then
 			onPathCompleteCallback(stageNum, rootPart.Position)
+		end
+		if rootPart then
+			SoundManager.playPowerUp(rootPart.Position)
 		end
 
 		fireBroadcastEvent("CountdownComplete", {
@@ -870,7 +900,13 @@ local function syncCycle1BlockProgress()
 	local contBlock = MapBuilder.getContinuousBlockFromPosition(rootPart.Position)
 	local forwardBlock = math.clamp(math.floor(contBlock + 0.35), 0, GameConfig.CYCLE1_TOTAL_BLOCKS)
 
-	if forwardBlock > currentBlock and not isRagdolled then
+	if contBlock >= GameConfig.CYCLE1_TOTAL_BLOCKS - 0.5 and not isRagdolled then
+		currentBlock = GameConfig.CYCLE1_TOTAL_BLOCKS
+		MapBuilder.lightBlocksUpTo(currentBlock)
+		ensurePortalPassable()
+		ProtagonistAI.startFinishCountdown(currentStage)
+		return
+	elseif forwardBlock > currentBlock and not isRagdolled then
 		currentBlock = forwardBlock
 		MapBuilder.lightBlocksUpTo(currentBlock)
 		SoundManager.playStepUp(rootPart.Position)
@@ -964,11 +1000,17 @@ local function stepCycle1SpiralSprint()
 	end
 
 	local contBlock = MapBuilder.getContinuousBlockFromPosition(rootPart.Position)
-	local targetBlockFloat = math.min(
-		GameConfig.CYCLE1_TOTAL_BLOCKS,
-		math.max(contBlock, currentBlock) + SPIRAL_LOOKAHEAD_BLOCKS
-	)
-	local targetPos = MapBuilder.getPositionForBlock(targetBlockFloat)
+	local aheadAnchor = math.max(contBlock, currentBlock)
+	local targetPos: Vector3
+	if aheadAnchor >= GameConfig.CYCLE1_TOTAL_BLOCKS - 2 then
+		targetPos = (MapBuilder.getCFrameForBlock(GameConfig.CYCLE1_TOTAL_BLOCKS) * CFrame.new(0, 0, -6)).Position
+	else
+		local targetBlockFloat = math.min(
+			GameConfig.CYCLE1_TOTAL_BLOCKS,
+			aheadAnchor + SPIRAL_LOOKAHEAD_BLOCKS
+		)
+		targetPos = MapBuilder.getPositionForBlock(targetBlockFloat)
+	end
 	humanoid:MoveTo(targetPos)
 end
 
@@ -1108,6 +1150,9 @@ function ProtagonistAI.setCycle(cycle: number)
 	end
 
 	pendingOverflowBlocks = 0
+	isBeingDragged = false
+	isRagdolled = false
+	isRecoveringFromRagdoll = false
 	cancelActiveDrag()
 	cancelActiveRagdoll()
 
@@ -1121,8 +1166,16 @@ function ProtagonistAI.setCycle(cycle: number)
 	if rootPart then
 		rootPart.Anchored = isTimeFrozen
 	end
+	if humanoid then
+		humanoid.PlatformStand = false
+		humanoid.AutoRotate = true
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.Running)
+		end)
+	end
 
 	if cycle == 1 then
+		ensurePortalPassable()
 		currentBlock = 0
 		lastRecedeTime = os.clock()
 		humanoid.MaxHealth = GameConfig.PROTAGONIST_MAX_HP
@@ -1130,8 +1183,8 @@ function ProtagonistAI.setCycle(cycle: number)
 		humanoid.WalkSpeed = getActiveCycle1WalkSpeed()
 		local startCF = MapBuilder.getCFrameForBlock(0)
 		teleportRootToCFrame(startCF)
-		humanoid:MoveTo(startCF.Position)
 		MapBuilder.resetBlocksAheadOf(0)
+		humanoid:MoveTo(MapBuilder.getPositionForBlock(SPIRAL_LOOKAHEAD_BLOCKS))
 	else
 		arenaWaypointIndex = 1
 		humanoid.MaxHealth = GameConfig.PROTAGONIST_MAX_HP
@@ -1233,6 +1286,7 @@ function ProtagonistAI.dragBlocks(
 			lastProgressTime = os.clock()
 		end
 		if humanoid then
+			humanoid.PlatformStand = false
 			humanoid.AutoRotate = true
 			humanoid.WalkSpeed = if enterCountdownAtSummit then 0 else getActiveCycle1WalkSpeed()
 			if not enterCountdownAtSummit and rootPart then
@@ -1361,10 +1415,14 @@ function ProtagonistAI.dragBlocks(
 
 			local reachedBlock = curStart + stepBlocks
 			if reachedBlock >= blocksPerStage - 0.5 then
+				ensurePortalPassable()
 				currentBlock = blocksPerStage
 				MapBuilder.lightBlocksUpTo(blocksPerStage)
 				if onPathCompleteCallback and rootPart then
 					onPathCompleteCallback(currentStage, rootPart.Position)
+				end
+				if rootPart then
+					SoundManager.playPowerUp(rootPart.Position)
 				end
 
 				if currentStage >= totalStages then

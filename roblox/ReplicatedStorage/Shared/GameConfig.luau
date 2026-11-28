@@ -234,11 +234,19 @@ GameConfig.AUDIO = {
 			pitch = 0.72,
 			fallbackId = "rbxassetid://9119713951",
 		},
-		["Respect-GTA"] = {
-			category = "Memes",
-			file = "assets/memes/Respect-GTA.mp3",
+		["Fatality"] = {
+			category = "SFX",
+			file = "assets/sfx/Fatality.mp3",
 			assetId = "",
 			volume = 0.90,
+			pitch = 1.0,
+			fallbackId = "rbxassetid://9119713951",
+		},
+		["PowerUp"] = {
+			category = "SFX",
+			file = "assets/sfx/PowerUp.mp3",
+			assetId = "",
+			volume = 0.85,
 			pitch = 1.0,
 			fallbackId = "rbxassetid://9119713951",
 		},
@@ -252,7 +260,7 @@ GameConfig.AUDIO = {
 			fallbackId = "rbxassetid://9119713951",
 		},
 		["SuperSayan-Aura-Loop"] = {
-			category = "Memes",
+			category = "SFX",
 			file = "assets/memes/SuperSayan-Aura-Loop.mp3",
 			assetId = "",
 			volume = 0.52,

@@ -27,36 +27,62 @@ clientAudioFolder.Name = "BrainrotClientAudio"
 clientAudioFolder.Parent = SoundService
 
 local channelSounds: { [string]: Sound } = {}
+local activeMemeSound: Sound? = nil
 
-local function playClientOneShot(soundId: string, volume: number, pitch: number)
+local function playClientOneShot(soundId: string, volume: number, pitch: number, isMeme: boolean?)
 	if type(soundId) ~= "string" or soundId == "" then
 		return
 	end
+	if isMeme == true and activeMemeSound then
+		local prev = activeMemeSound
+		activeMemeSound = nil
+		pcall(function()
+			prev:Stop()
+		end)
+		if prev.Parent then
+			prev:Destroy()
+		end
+	end
 	local sound = Instance.new("Sound")
-	sound.Name = "ClientOneShot"
+	sound.Name = if isMeme == true then "ClientMemeOneShot" else "ClientOneShot"
 	sound.SoundId = soundId
 	sound.Volume = math.clamp(volume, 0, 2)
 	sound.PlaybackSpeed = math.clamp(pitch, 0.25, 3.0)
 	sound.Looped = false
 	sound.Parent = clientAudioFolder
 
-	local ok = pcall(function()
-		SoundService:PlayLocalSound(sound)
-	end)
-	if not ok then
+	if isMeme == true then
+		activeMemeSound = sound
 		pcall(function()
 			sound:Play()
 		end)
+	else
+		local ok = pcall(function()
+			SoundService:PlayLocalSound(sound)
+		end)
+		if not ok then
+			pcall(function()
+				sound:Play()
+			end)
+		end
 	end
 
 	local destroyed = false
 	sound.Ended:Connect(function()
+		if activeMemeSound == sound then
+			activeMemeSound = nil
+		end
 		if not destroyed then
 			destroyed = true
 			sound:Destroy()
 		end
 	end)
-	Debris:AddItem(sound, 8.0)
+	task.delay(12.0, function()
+		if activeMemeSound == sound then
+			activeMemeSound = nil
+		end
+	end)
+	Debris:AddItem(sound, 12.0)
 end
 
 local function stopClientChannel(channel: string, fadeOut: number?)
@@ -221,7 +247,8 @@ broadcastEvent.OnClientEvent:Connect(function(eventName: string, data: { [string
 		playClientOneShot(
 			tostring(data.soundId or ""),
 			tonumber(data.volume) or 0.75,
-			tonumber(data.pitch) or 1.0
+			tonumber(data.pitch) or 1.0,
+			data.isMeme == true
 		)
 	elseif eventName == "StartLoopSound" and data then
 		startClientChannel(

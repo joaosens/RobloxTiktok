@@ -9,7 +9,7 @@ local ProtagonistAI = require(script.Parent:WaitForChild("ProtagonistAI"))
 local SkyManager = require(script.Parent:WaitForChild("SkyManager"))
 local SoundManager = require(ReplicatedStorage:WaitForChild("SoundManager"))
 
-local Brainrot3DFolder = ReplicatedStorage:WaitForChild("Brainrot3D")
+local Brainrots3DFolder = ReplicatedStorage:WaitForChild("Brainrots3D")
 
 local PHYS = GameConfig.PHYSICS
 local MULT = GameConfig.MULTIPLIERS
@@ -360,90 +360,89 @@ local function attachBrainrotBillboard(
 	deltaLbl.Parent = bg
 end
 
--- Auto-scale incongruent Brainrot3D assets (Model, MeshPart/BasePart, or Folder) cleanly and weld to BrainrotMoverRoot
-function EffectsManager.ScaleBrainrot(templateOrModel: Instance, targetSize: number): (Model?, BasePart?, Vector3?)
-	local model: Model
-	if templateOrModel:IsA("Model") then
-		model = templateOrModel
-	elseif templateOrModel:IsA("BasePart") then
-		model = Instance.new("Model")
-		model.Name = templateOrModel.Name
-		templateOrModel.Parent = model
-	elseif templateOrModel:IsA("Folder") then
-		model = Instance.new("Model")
-		model.Name = templateOrModel.Name
-		for _, child in ipairs(templateOrModel:GetChildren()) do
-			child.Parent = model
+-- Localize o modelo em ReplicatedStorage.Brainrots3D e faça o clone + solda na PrimaryPart sem escala procedural
+local function spawnWeldBrainrotActor(
+	entry: { [string]: any },
+	spawnCFrame: CFrame,
+	stepsDelta: number
+): (Model, BasePart)
+	local modelName = tostring(entry.modelName or "")
+	if modelName ~= "" then
+		local targetLower = string.lower(modelName)
+		local template: Instance? = nil
+		for _, child in ipairs(Brainrots3DFolder:GetChildren()) do
+			if (child:IsA("Model") or child:IsA("BasePart")) and (child.Name == modelName or string.lower(child.Name) == targetLower) then
+				template = child
+				break
+			end
 		end
-		templateOrModel:Destroy()
-	else
-		return nil, nil, nil
-	end
 
-	local partList: { BasePart } = {}
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("Script")
-			or desc:IsA("LocalScript")
-			or desc:IsA("Humanoid")
-			or desc:IsA("AnimationController")
-			or desc:IsA("Animator")
-			or desc:IsA("JointInstance")
-			or desc:IsA("WeldConstraint")
-			or desc:IsA("Constraint")
-			or desc:IsA("BodyMover")
-		then
-			desc:Destroy()
-		elseif desc:IsA("BasePart") then
-			table.insert(partList, desc)
+		if template then
+			local cloned = template:Clone()
+			local model: Model
+			if cloned:IsA("Model") then
+				model = cloned
+			else
+				model = Instance.new("Model")
+				model.Name = cloned.Name
+				cloned.Parent = model
+			end
+
+			local partList: { BasePart } = {}
+			for _, desc in ipairs(model:GetDescendants()) do
+				if desc:IsA("Script")
+					or desc:IsA("LocalScript")
+					or desc:IsA("Humanoid")
+					or desc:IsA("AnimationController")
+					or desc:IsA("Animator")
+					or desc:IsA("BodyMover")
+					or desc:IsA("WeldConstraint")
+				then
+					desc:Destroy()
+				elseif desc:IsA("BasePart") then
+					table.insert(partList, desc)
+				end
+			end
+
+			if #partList > 0 then
+				local primaryPart = model.PrimaryPart
+				if not primaryPart or not primaryPart:IsA("BasePart") or not primaryPart:IsDescendantOf(model) then
+					primaryPart = partList[1]
+					model.PrimaryPart = primaryPart
+				end
+
+				local root = primaryPart :: BasePart
+				root.Anchored = true
+				root.CanCollide = false
+				root.CanTouch = false
+
+				for _, part in ipairs(partList) do
+					if part ~= root then
+						part.Anchored = false
+						part.CanCollide = false
+						part.CanTouch = false
+						part.Massless = true
+						local weld = Instance.new("WeldConstraint")
+						weld.Part0 = root
+						weld.Part1 = part
+						weld.Parent = root
+					end
+				end
+
+				model:PivotTo(spawnCFrame)
+				attachBrainrotBillboard(root, 4.0, entry, stepsDelta)
+				model.Parent = Workspace
+				return model, root
+			else
+				model:Destroy()
+			end
 		end
+
+		warn(string.format("[EffectsManager] Brainrots3D/%s missing or empty (0 BaseParts); using neon fallback.", modelName))
 	end
 
-	if #partList == 0 then
-		return nil, nil, nil
-	end
-
-	local okExtents, extents = pcall(function()
-		return model:GetExtentsSize()
-	end)
-	if not okExtents or not extents then
-		local _, boxSize = model:GetBoundingBox()
-		extents = boxSize
-	end
-	if not extents then
-		return nil, nil, nil
-	end
-
-	local refAxis = math.max(extents.Y, math.max(extents.X, extents.Z) * 0.65, 0.01)
-	local desiredSize = math.max(1.5, tonumber(targetSize) or 6.0)
-	local scaleFactor = math.clamp(desiredSize / refAxis, 0.02, 50.0)
-	pcall(function()
-		model:ScaleTo(model:GetScale() * scaleFactor)
-	end)
-
-	local boxCF, scaledSize = model:GetBoundingBox()
-	local moverRoot = Instance.new("Part")
-	moverRoot.Name = "BrainrotMoverRoot"
-	moverRoot.Anchored = true
-	moverRoot.CanCollide = false
-	moverRoot.CanTouch = false
-	moverRoot.Transparency = 1
-	moverRoot.Size = Vector3.new(1, 1, 1)
-	moverRoot.CFrame = boxCF
-	moverRoot.Parent = model
-
-	for _, part in ipairs(partList) do
-		part.Anchored = false
-		part.CanCollide = false
-		part.CanTouch = false
-		part.Massless = true
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = moverRoot
-		weld.Part1 = part
-		weld.Parent = moverRoot
-	end
-
-	model.PrimaryPart = moverRoot
-	return model, moverRoot, scaledSize
+	local fallbackModel, fallbackRoot = createBrainrotPlaceholder(entry, spawnCFrame, stepsDelta)
+	return fallbackModel, fallbackRoot
 end
 
 local function createBrainrotPlaceholder(
@@ -501,125 +500,12 @@ local function createBrainrotPlaceholder(
 	return model, body, bodySize
 end
 
-local function getBrainrotModel(name: string): Instance?
-	local targetLower = string.lower(name)
-	for _, child in ipairs(Brainrot3DFolder:GetChildren()) do
-		if child.Name == name or string.lower(child.Name) == targetLower then
-			local clone = child:Clone()
-			if clone:IsA("Model") then
-				local okExt, extents = pcall(function()
-					return clone:GetExtentsSize()
-				end)
-				if not okExt or not extents or extents.Y <= 0.001 then
-					clone:Destroy()
-					return nil
-				end
-				local scale = math.clamp(4 / extents.Y, 0.02, 50)
-				pcall(function()
-					clone:ScaleTo(scale)
-				end)
-				return clone
-			elseif clone:IsA("BasePart") or clone:IsA("MeshPart") then
-				if clone.Size.Y <= 0.001 then
-					clone:Destroy()
-					return nil
-				end
-				local scale = math.clamp(4 / clone.Size.Y, 0.02, 50)
-				clone.Size = clone.Size * scale
-				return clone
-			end
-			clone:Destroy()
-		end
-	end
-	return nil
-end
-
-local function prepareActorAssembly(scaledAsset: Instance): (Model?, BasePart?, Vector3?)
-	local model: Model
-	if scaledAsset:IsA("Model") then
-		model = scaledAsset
-	elseif scaledAsset:IsA("BasePart") or scaledAsset:IsA("MeshPart") then
-		model = Instance.new("Model")
-		model.Name = scaledAsset.Name
-		scaledAsset.Parent = model
-	else
-		return nil, nil, nil
-	end
-
-	local partList: { BasePart } = {}
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("Script")
-			or desc:IsA("LocalScript")
-			or desc:IsA("Humanoid")
-			or desc:IsA("AnimationController")
-			or desc:IsA("Animator")
-			or desc:IsA("JointInstance")
-			or desc:IsA("WeldConstraint")
-			or desc:IsA("Constraint")
-			or desc:IsA("BodyMover")
-		then
-			desc:Destroy()
-		elseif desc:IsA("BasePart") then
-			table.insert(partList, desc)
-		end
-	end
-
-	if #partList == 0 then
-		return nil, nil, nil
-	end
-
-	local boxCF, scaledSize = model:GetBoundingBox()
-	local moverRoot = Instance.new("Part")
-	moverRoot.Name = "BrainrotMoverRoot"
-	moverRoot.Anchored = true
-	moverRoot.CanCollide = false
-	moverRoot.CanTouch = false
-	moverRoot.Transparency = 1
-	moverRoot.Size = Vector3.new(1, 1, 1)
-	moverRoot.CFrame = boxCF
-	moverRoot.Parent = model
-
-	for _, part in ipairs(partList) do
-		part.Anchored = false
-		part.CanCollide = false
-		part.CanTouch = false
-		part.Massless = true
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = moverRoot
-		weld.Part1 = part
-		weld.Parent = moverRoot
-	end
-
-	model.PrimaryPart = moverRoot
-	return model, moverRoot, scaledSize
-end
-
 local function spawnBrainrotActor(
 	entry: { [string]: any },
 	spawnCFrame: CFrame,
 	stepsDelta: number
 ): (Model, BasePart)
-	local modelName = tostring(entry.modelName or "")
-	local scaledAsset = if modelName ~= "" then getBrainrotModel(modelName) else nil
-
-	if scaledAsset then
-		local preparedModel, moverRoot, scaledSize = prepareActorAssembly(scaledAsset)
-		if preparedModel and moverRoot and scaledSize then
-			preparedModel:PivotTo(spawnCFrame)
-			attachBrainrotBillboard(moverRoot, scaledSize.Y, entry, stepsDelta)
-			preparedModel.Parent = Workspace
-			return preparedModel, moverRoot
-		else
-			scaledAsset:Destroy()
-		end
-	end
-
-	if modelName ~= "" then
-		warn(string.format("[EffectsManager] Brainrot3D/%s missing or empty (0 BaseParts); using neon fallback.", modelName))
-	end
-
-	local fallbackModel, fallbackRoot = createBrainrotPlaceholder(entry, spawnCFrame, stepsDelta)
-	return fallbackModel, fallbackRoot
+	return spawnWeldBrainrotActor(entry, spawnCFrame, stepsDelta)
 end
 
 local function resolveCatalogEntry(action: { [string]: any })
@@ -924,7 +810,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			end)
 		end
 	else
-		-- MAL: Spawn Brainrot in front, rush into collision, trigger VectorForce Ragdoll!
+		-- MAL: Spawn Brainrot in front, rush into collision, trigger zero-clamped On-Rails Ragdoll!
 		local spawnCF = if telemetry.cycle == 1
 			then (function()
 				local frontCF = MapBuilder.getCFrameForBlock(math.min(GameConfig.CYCLE1_TOTAL_BLOCKS, telemetry.currentBlock + PHYS.SABOTAGE_SPAWN_AHEAD_BLOCKS))

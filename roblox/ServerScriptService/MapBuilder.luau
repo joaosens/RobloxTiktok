@@ -465,6 +465,7 @@ function MapBuilder.build(): { skyWaypoints: { Vector3 }, arenaPatrolPoints: { V
 		cframe = topBaseCF * CFrame.new(0, 7, -25.5),
 		color = Color3.fromRGB(255, 255, 255),
 		transparency = 1,
+		canCollide = false,
 		parent = skyFolder,
 	})
 	makePart({

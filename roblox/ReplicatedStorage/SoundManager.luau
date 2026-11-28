@@ -42,6 +42,7 @@ local currentBgmKey: string = ""
 local activeBgmPayload: { [string]: any }? = nil
 local ragdollSoundToken = 0
 local localChannelSounds: { [string]: Sound } = {}
+local activeMemeSound: Sound? = nil
 
 local consecutiveSabotageCount = 0
 local lastDonorLower = ""
@@ -77,36 +78,67 @@ local function ensureLocalClientFolder(): Folder
 	return folder
 end
 
-local function playLocalClientOneShot(soundId: string, volume: number, pitch: number)
+local function stopActiveMemeSound()
+	if activeMemeSound then
+		local prev = activeMemeSound
+		activeMemeSound = nil
+		pcall(function()
+			prev:Stop()
+		end)
+		if prev.Parent then
+			prev:Destroy()
+		end
+	end
+end
+
+local function playLocalClientOneShot(soundId: string, volume: number, pitch: number, isMeme: boolean?)
 	if type(soundId) ~= "string" or soundId == "" then
 		return
 	end
+	if isMeme == true then
+		stopActiveMemeSound()
+	end
 	local folder = ensureLocalClientFolder()
 	local sound = Instance.new("Sound")
-	sound.Name = "ClientOneShot"
+	sound.Name = if isMeme == true then "ClientMemeOneShot" else "ClientOneShot"
 	sound.SoundId = soundId
 	sound.Volume = math.clamp(volume, 0, 2)
 	sound.PlaybackSpeed = math.clamp(pitch, 0.25, 3.0)
 	sound.Looped = false
 	sound.Parent = folder
 
-	local ok = pcall(function()
-		SoundService:PlayLocalSound(sound)
-	end)
-	if not ok then
+	if isMeme == true then
+		activeMemeSound = sound
 		pcall(function()
 			sound:Play()
 		end)
+	else
+		local ok = pcall(function()
+			SoundService:PlayLocalSound(sound)
+		end)
+		if not ok then
+			pcall(function()
+				sound:Play()
+			end)
+		end
 	end
 
 	local destroyed = false
 	sound.Ended:Connect(function()
+		if activeMemeSound == sound then
+			activeMemeSound = nil
+		end
 		if not destroyed then
 			destroyed = true
 			sound:Destroy()
 		end
 	end)
-	Debris:AddItem(sound, 8.0)
+	task.delay(12.0, function()
+		if activeMemeSound == sound then
+			activeMemeSound = nil
+		end
+	end)
+	Debris:AddItem(sound, 12.0)
 end
 
 local function stopLocalClientChannel(channel: string, fadeOut: number?)
@@ -168,7 +200,8 @@ local function fireAudioEvent(eventName: string, payload: { [string]: any })
 			playLocalClientOneShot(
 				tostring(payload.soundId or ""),
 				tonumber(payload.volume) or 0.75,
-				tonumber(payload.pitch) or 1.0
+				tonumber(payload.pitch) or 1.0,
+				payload.isMeme == true
 			)
 		elseif eventName == "StartLoopSound" then
 			startLocalClientChannel(
@@ -210,19 +243,34 @@ local BrainrotAudio: Folder = if RunService:IsServer()
 	then ensureAudioFolder()
 	else (ReplicatedStorage:WaitForChild("BrainrotAudio") :: Folder)
 
+local function isDescendantOfMemes(inst: Instance): boolean
+	local memesFolder = BrainrotAudio:FindFirstChild("Memes")
+	return memesFolder ~= nil and inst:IsDescendantOf(memesFolder)
+end
+
 local function PlaySound(soundName: string, parentPart: Instance?): Sound?
 	local targetParent = parentPart or SoundService
 	local lowerTarget = string.lower(soundName)
 	for _, item in ipairs(BrainrotAudio:GetDescendants()) do
 		if item:IsA("Sound") and (item.Name == soundName or string.lower(item.Name) == lowerTarget or string.lower(item.Name) == (lowerTarget .. ".mp3")) then
 			if isValidRobloxSoundId(item.SoundId) then
+				local isMeme = isDescendantOfMemes(item)
+				if isMeme then
+					stopActiveMemeSound()
+				end
 				local clone = item:Clone()
 				clone.Parent = targetParent
+				if isMeme then
+					activeMemeSound = clone
+				end
 				pcall(function()
 					clone:Play()
 				end)
 				local cleaned = false
 				clone.Ended:Connect(function()
+					if activeMemeSound == clone then
+						activeMemeSound = nil
+					end
 					if not cleaned then
 						cleaned = true
 						clone:Destroy()
@@ -237,7 +285,7 @@ local function PlaySound(soundName: string, parentPart: Instance?): Sound?
 end
 SoundManager.PlaySound = PlaySound
 
-local function resolveSoundSpec(key: string): (string?, SoundSpec?)
+local function resolveSoundSpec(key: string): (string?, SoundSpec?, string?)
 	local spec = SOUND_REGISTRY[key]
 	local folder = BrainrotAudio or ReplicatedStorage:FindFirstChild("BrainrotAudio")
 	if folder then
@@ -247,7 +295,11 @@ local function resolveSoundSpec(key: string): (string?, SoundSpec?)
 				local nameLower = string.lower(desc.Name)
 				if desc.Name == key or nameLower == lowerTarget or nameLower == (lowerTarget .. ".mp3") then
 					if isValidRobloxSoundId(desc.SoundId) then
-						return desc.SoundId, spec
+						local resolvedCategory = if isDescendantOfMemes(desc)
+							then "Memes"
+							elseif desc.Parent and desc.Parent.Name == "Ambient" then "Ambient"
+							else "SFX"
+						return desc.SoundId, spec, resolvedCategory
 					end
 				end
 			end
@@ -256,13 +308,13 @@ local function resolveSoundSpec(key: string): (string?, SoundSpec?)
 
 	if spec then
 		if isValidRobloxSoundId(spec.assetId) then
-			return spec.assetId, spec
+			return spec.assetId, spec, spec.category
 		end
 		if isValidRobloxSoundId(spec.fallbackId) then
-			return spec.fallbackId, spec
+			return spec.fallbackId, spec, spec.category
 		end
 	end
-	return nil, spec
+	return nil, spec, nil
 end
 
 local function playGlobalOneShot(key: string, pitchOverride: number?, volumeOverride: number?)
@@ -273,7 +325,7 @@ local function playGlobalOneShot(key: string, pitchOverride: number?, volumeOver
 		end
 	end
 
-	local soundId, spec = resolveSoundSpec(key)
+	local soundId, spec, category = resolveSoundSpec(key)
 	if not soundId then
 		return
 	end
@@ -283,6 +335,7 @@ local function playGlobalOneShot(key: string, pitchOverride: number?, volumeOver
 		soundId = soundId,
 		volume = volumeOverride or (if spec then spec.volume else 0.75),
 		pitch = pitchOverride or (if spec and spec.pitch then spec.pitch else 1.0),
+		isMeme = (category == "Memes"),
 	})
 end
 
@@ -391,8 +444,13 @@ function SoundManager.playStepDown(pos: Vector3)
 end
 
 function SoundManager.playPathComplete(_pos: Vector3?)
-	print("[SoundManager] PathComplete -> Respect-GTA")
-	playGlobalOneShot("Respect-GTA", 1.0)
+	print("[SoundManager] PathComplete -> Fatality")
+	playGlobalOneShot("Fatality", 1.0)
+end
+
+function SoundManager.playPowerUp(_pos: Vector3?)
+	print("[SoundManager] Portal Crossed -> PowerUp")
+	playGlobalOneShot("PowerUp", 1.0)
 end
 
 function SoundManager.playPunchImpact(pos: Vector3)
