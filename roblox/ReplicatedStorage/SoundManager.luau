@@ -210,21 +210,16 @@ local function resolveSoundSpec(key: string): (string?, SoundSpec?)
 	local spec = SOUND_REGISTRY[key]
 	local folder = audioRootFolder or ReplicatedStorage:FindFirstChild("BrainrotAudio")
 	if folder then
-		local candidate = folder:FindFirstChild(key, true)
-		if not candidate then
-			local lowerTarget = string.lower(key)
-			for _, desc in ipairs(folder:GetDescendants()) do
-				if desc:IsA("Sound") then
-					local nameLower = string.lower(desc.Name)
-					if nameLower == lowerTarget or nameLower == (lowerTarget .. ".mp3") then
-						candidate = desc
-						break
+		local lowerTarget = string.lower(key)
+		for _, desc in ipairs(folder:GetDescendants()) do
+			if desc:IsA("Sound") then
+				local nameLower = string.lower(desc.Name)
+				if desc.Name == key or nameLower == lowerTarget or nameLower == (lowerTarget .. ".mp3") then
+					if isValidRobloxSoundId(desc.SoundId) then
+						return desc.SoundId, spec
 					end
 				end
 			end
-		end
-		if candidate and candidate:IsA("Sound") and isValidRobloxSoundId(candidate.SoundId) then
-			return candidate.SoundId, spec
 		end
 	end
 

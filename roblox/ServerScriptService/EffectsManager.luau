@@ -57,164 +57,166 @@ local function computeClampedSabotageSteps(telemetry: { [string]: any }, rawStep
 end
 
 local function computeEventDuration(stepsDelta: number): number
-	local blocks = math.max(1, math.abs(stepsDelta))
 	return math.clamp(
-		blocks * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.04),
-		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0
+		math.abs(stepsDelta) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.015),
+		PHYS.ON_RAILS_MIN_DURATION or 1.5,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
 	)
 end
 
-local function isValidTextureId(tex: string?): boolean
-	if type(tex) ~= "string" then
-		return false
-	end
-	local digits = string.match(tex, "^rbxassetid://(%d+)$")
-	return digits ~= nil and digits ~= "0"
+local VIP_EXPENSIVE_MODELS: { [string]: boolean } = {
+	Chimpanzini = true,
+	Bombardino = true,
+	Bombombini = true,
+	Sahur = true,
+}
+
+local function isVipExpensiveEntry(entry: { [string]: any }): boolean
+	local modelName = tostring(entry.modelName or "")
+	return VIP_EXPENSIVE_MODELS[modelName] == true or entry.vfxLoop == "Anime-Charging-Rush"
 end
 
-local function resolveFlipbookLayout(layoutName: string): Enum.ParticleFlipbookLayout
-	if layoutName == "Grid2x2" then
-		return Enum.ParticleFlipbookLayout.Grid2x2
-	elseif layoutName == "Grid4x4" then
-		return Enum.ParticleFlipbookLayout.Grid4x4
-	elseif layoutName == "Grid8x8" then
-		return Enum.ParticleFlipbookLayout.Grid8x8
-	end
-	return Enum.ParticleFlipbookLayout.None
-end
-
-local function buildEmitterFromSpec(name: string, spec: { [string]: any }): ParticleEmitter
-	local emitter = Instance.new("ParticleEmitter")
-	emitter.Name = name
-	emitter.Texture = if isValidTextureId(spec.texture) then spec.texture else ""
-	emitter.Color = ColorSequence.new(Color3.new(1, 1, 1))
-	emitter.FlipbookLayout = resolveFlipbookLayout(tostring(spec.flipbookLayout or "None"))
-
-	local isOneShot = (spec.mode == "OneShot")
-	emitter.FlipbookMode = if isOneShot
-		then Enum.ParticleFlipbookMode.OneShot
-		else Enum.ParticleFlipbookMode.Loop
-	emitter.FlipbookStartRandom = not isOneShot
-	if not isOneShot and spec.framerate then
-		emitter.FlipbookFramerate = NumberRange.new(spec.framerate.min or 24, spec.framerate.max or 30)
-	end
-
-	local baseSize = tonumber(spec.size) or 8
-	if isOneShot then
-		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, baseSize * 0.72),
-			NumberSequenceKeypoint.new(0.45, baseSize),
-			NumberSequenceKeypoint.new(1, baseSize * 1.15),
-		})
-	else
-		emitter.Size = NumberSequence.new(baseSize)
-	end
-
-	emitter.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0),
-		NumberSequenceKeypoint.new(0.85, 0.08),
+-- VFX 1 (Top 2 Mais Caros): ParticleEmitter nativo de linhas de velocidade brancas/amarelas opostas ao movimento
+local function attachChargingRushVfx(targetRoot: BasePart, isSabotage: boolean): () -> ()
+	local rushEmitter = Instance.new("ParticleEmitter")
+	rushEmitter.Name = "BrainrotChargingRushVfx"
+	rushEmitter.Orientation = Enum.ParticleOrientation.VelocityParallel
+	rushEmitter.Squash = NumberSequence.new(2.2)
+	rushEmitter.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 235, 95)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 180, 45)),
+	})
+	rushEmitter.LightEmission = 1
+	rushEmitter.LightInfluence = 0
+	rushEmitter.Rate = 120
+	rushEmitter.Speed = NumberRange.new(38, 65)
+	rushEmitter.Lifetime = NumberRange.new(0.22, 0.38)
+	rushEmitter.SpreadAngle = Vector2.new(18, 18)
+	rushEmitter.EmissionDirection = if isSabotage then Enum.NormalId.Front else Enum.NormalId.Back
+	rushEmitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 0.05),
+	})
+	rushEmitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.05),
 		NumberSequenceKeypoint.new(1, 1),
 	})
+	rushEmitter.LockedToPart = false
+	rushEmitter.Enabled = true
+	rushEmitter.Parent = targetRoot
 
-	local lt = spec.lifetime or { min = 0.5, max = 0.7 }
-	emitter.Lifetime = NumberRange.new(lt.min or 0.5, lt.max or 0.7)
-	emitter.Rate = tonumber(spec.rate) or 0
-	emitter.Speed = NumberRange.new(0.2, 1.5)
-	emitter.LockedToPart = (name ~= "Anime-Heavy-Punch")
-	emitter.ZOffset = 1.5
-
-	if name == "Holy-Pillar" then
-		emitter.LightEmission = 0.85
-		emitter.ZOffset = 2.0
-	elseif name == "Anime-Charging-Rush" then
-		emitter.LightEmission = 0.65
-	elseif name == "Anime-Heavy-Punch" then
-		emitter.LightEmission = 0.25
-		emitter.ZOffset = 2.5
-	else
-		emitter.LightEmission = 0.20
-	end
-
-	return emitter
-end
-
-function EffectsManager.ensureVfxTemplates(): Folder
-	local vfxFolder = ReplicatedStorage:FindFirstChild("BrainrotVFX")
-	if not vfxFolder or not vfxFolder:IsA("Folder") then
-		vfxFolder = Instance.new("Folder")
-		vfxFolder.Name = "BrainrotVFX"
-		vfxFolder.Parent = ReplicatedStorage
-	end
-
-	local specs = GameConfig.VFX_SPRITESHEETS or {}
-	for vfxName, spec in pairs(specs) do
-		local existing = vfxFolder:FindFirstChild(vfxName)
-		if existing and existing:IsA("ParticleEmitter") then
-			if isValidTextureId(spec.texture) then
-				existing.Texture = spec.texture
-			end
-		else
-			local emitter = buildEmitterFromSpec(vfxName, spec)
-			emitter.Parent = vfxFolder
-		end
-	end
-
-	return vfxFolder :: Folder
-end
-
-local function attachLoopVfx(targetPart: BasePart?, vfxName: string?): () -> ()
-	if not targetPart or not targetPart.Parent or not vfxName or vfxName == "" then
-		return function() end
-	end
-
-	local vfxFolder = EffectsManager.ensureVfxTemplates()
-	local template = vfxFolder:FindFirstChild(vfxName)
-	local spec = (GameConfig.VFX_SPRITESHEETS or {})[vfxName]
-
-	local att = Instance.new("Attachment")
-	att.Name = "BrainrotLoopVfxAtt_" .. vfxName
-	att.Position = Vector3.new(0, 0.5, 0)
-	att.Parent = targetPart
-
-	local emitter: ParticleEmitter
-	if template and template:IsA("ParticleEmitter") then
-		emitter = template:Clone()
-	else
-		emitter = buildEmitterFromSpec(vfxName, spec or {
-			texture = "",
-			flipbookLayout = "None",
-			mode = "Loop",
-			framerate = { min = 24, max = 30 },
-			size = 7.5,
-			lifetime = { min = 0.45, max = 0.65 },
-			rate = 12,
-		})
-	end
-
-	emitter.Enabled = true
-	emitter.Parent = att
-	if emitter.Texture ~= "" then
-		pcall(function()
-			emitter:Emit(1)
-		end)
-	end
-
-	local light = Instance.new("PointLight")
-	light.Color = if spec and spec.color then spec.color else Color3.fromRGB(255, 220, 120)
-	light.Brightness = 2.0
-	light.Range = 16
-	light.Parent = att
+	local rushLight = Instance.new("PointLight")
+	rushLight.Name = "BrainrotChargingRushLight"
+	rushLight.Color = Color3.fromRGB(255, 235, 110)
+	rushLight.Brightness = 2.6
+	rushLight.Range = 20
+	rushLight.Parent = targetRoot
 
 	return function()
-		if emitter.Parent then
-			emitter.Enabled = false
+		if rushEmitter and rushEmitter.Parent then
+			rushEmitter:Destroy()
 		end
-		if light.Parent then
-			light.Enabled = false
+		if rushLight and rushLight.Parent then
+			rushLight:Destroy()
 		end
-		if att.Parent then
-			Debris:AddItem(att, 0.75)
+	end
+end
+
+-- VFX 2 (Top 3 Mais Baratos): 2 Attachments no RootPart + Trail luminoso (Verde BEM / Vermelho MAL)
+local function attachCometTrailVfx(targetRoot: BasePart, alignment: string): () -> ()
+	local isHelp = (alignment == "help")
+	local attTop = Instance.new("Attachment")
+	attTop.Name = "BrainrotCometTop"
+	attTop.Position = Vector3.new(0, 1.8, 0)
+	attTop.Parent = targetRoot
+
+	local attBot = Instance.new("Attachment")
+	attBot.Name = "BrainrotCometBot"
+	attBot.Position = Vector3.new(0, -1.8, 0)
+	attBot.Parent = targetRoot
+
+	local trail = Instance.new("Trail")
+	trail.Name = "BrainrotCometTrail"
+	trail.Attachment0 = attTop
+	trail.Attachment1 = attBot
+	trail.Color = if isHelp
+		then ColorSequence.new(Color3.fromRGB(60, 255, 130), Color3.fromRGB(185, 255, 220))
+		else ColorSequence.new(Color3.fromRGB(255, 45, 70), Color3.fromRGB(255, 145, 75))
+	trail.LightEmission = 1
+	trail.LightInfluence = 0
+	trail.Lifetime = 0.55
+	trail.MinLength = 0.05
+	trail.FaceCamera = true
+	trail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.08),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	trail.WidthScale = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.0),
+		NumberSequenceKeypoint.new(1, 0.15),
+	})
+	trail.Enabled = true
+	trail.Parent = targetRoot
+
+	return function()
+		if trail and trail.Parent then
+			trail:Destroy()
+		end
+		if attTop and attTop.Parent then
+			attTop:Destroy()
+		end
+		if attBot and attBot.Parent then
+			attBot:Destroy()
+		end
+	end
+end
+
+local function attachMovementVfx(targetRoot: BasePart?, entry: { [string]: any }): () -> ()
+	if not targetRoot or not targetRoot.Parent then
+		return function() end
+	end
+	if isVipExpensiveEntry(entry) then
+		return attachChargingRushVfx(targetRoot, entry.alignment == "sabotage")
+	end
+	return attachCometTrailVfx(targetRoot, tostring(entry.alignment or "help"))
+end
+
+local function attachActorAuraVfx(targetPart: BasePart?, entry: { [string]: any }): () -> ()
+	if not targetPart or not targetPart.Parent then
+		return function() end
+	end
+	local isHelp = (entry.alignment == "help")
+	local accentColor = entry.color or (if isHelp then Color3.fromRGB(85, 255, 145) else Color3.fromRGB(255, 65, 95))
+
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "BrainrotActorSparkVfx"
+	emitter.Color = ColorSequence.new(accentColor, Color3.new(1, 1, 1))
+	emitter.LightEmission = 1
+	emitter.LightInfluence = 0
+	emitter.Rate = if isVipExpensiveEntry(entry) then 42 else 22
+	emitter.Speed = NumberRange.new(3, 8)
+	emitter.Lifetime = NumberRange.new(0.25, 0.45)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	emitter.Enabled = true
+	emitter.Parent = targetPart
+
+	local light = Instance.new("PointLight")
+	light.Color = accentColor
+	light.Brightness = 2.0
+	light.Range = 14
+	light.Parent = targetPart
+
+	return function()
+		if emitter and emitter.Parent then
+			emitter:Destroy()
+		end
+		if light and light.Parent then
+			light:Destroy()
 		end
 	end
 end
@@ -241,11 +243,8 @@ local function spawnImpactBurst(pos: Vector3, color: Color3, maxRadius: number)
 	Debris:AddItem(ring, 0.5)
 end
 
--- Unconditional Heavy Punch flipbook explosion exclusive to VIP Mal (Sahur)
+-- Explosão procedural nativa exclusiva para impacto pesado do Sahur
 function EffectsManager.spawnHeavyPunchVfx(pos: Vector3)
-	local vfxFolder = EffectsManager.ensureVfxTemplates()
-	local template = vfxFolder:FindFirstChild("Anime-Heavy-Punch")
-
 	local anchor = Instance.new("Part")
 	anchor.Name = "BrainrotHeavyPunchVfx"
 	anchor.Anchored = true
@@ -256,77 +255,62 @@ function EffectsManager.spawnHeavyPunchVfx(pos: Vector3)
 	anchor.CFrame = CFrame.new(pos + Vector3.new(0, 1.2, 0))
 	anchor.Parent = Workspace
 
-	local att = Instance.new("Attachment")
-	att.Parent = anchor
-
-	local emitter = if template and template:IsA("ParticleEmitter")
-		then template:Clone()
-		else buildEmitterFromSpec("Anime-Heavy-Punch", (GameConfig.VFX_SPRITESHEETS or {})["Anime-Heavy-Punch"] or {})
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Orientation = Enum.ParticleOrientation.VelocityParallel
+	emitter.Squash = NumberSequence.new(1.8)
+	emitter.Color = ColorSequence.new(Color3.fromRGB(255, 220, 120), Color3.fromRGB(255, 55, 75))
+	emitter.LightEmission = 1
+	emitter.Speed = NumberRange.new(28, 55)
+	emitter.Lifetime = NumberRange.new(0.28, 0.45)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.2),
+		NumberSequenceKeypoint.new(1, 0),
+	})
 	emitter.Enabled = false
-	emitter.Parent = att
-	pcall(function()
-		emitter:Emit(2)
-	end)
+	emitter.Parent = anchor
+	emitter:Emit(45)
 
 	local flash = Instance.new("PointLight")
 	flash.Color = Color3.fromRGB(255, 65, 85)
 	flash.Brightness = 5
 	flash.Range = 36
-	flash.Parent = att
+	flash.Parent = anchor
 
 	spawnImpactBurst(pos, Color3.fromRGB(255, 55, 65), 34)
-	print("[EffectsManager] VFX Anime-Heavy-Punch emitted for Sahur.")
-	Debris:AddItem(anchor, 1.4)
+	Debris:AddItem(anchor, 1.2)
 end
 
--- Divine Holy Pillar flipbook spawned directly over the player when completing 1,500 blocks
+-- Pilar divino procedural nativo ao completar 1.500 blocos
 function EffectsManager.spawnHolyPillar(targetRoot: BasePart?)
-	local vfxFolder = EffectsManager.ensureVfxTemplates()
-	local template = vfxFolder:FindFirstChild("Holy-Pillar")
+	local pos = if targetRoot and targetRoot.Parent
+		then targetRoot.Position
+		else MapBuilder.getCFrameForBlock(GameConfig.CYCLE1_TOTAL_BLOCKS).Position
 
-	local hostPart: BasePart
-	local tempAnchor: BasePart? = nil
-	if targetRoot and targetRoot.Parent then
-		hostPart = targetRoot
-	else
-		local anchor = Instance.new("Part")
-		anchor.Name = "BrainrotHolyPillarAnchor"
-		anchor.Anchored = true
-		anchor.CanCollide = false
-		anchor.CanTouch = false
-		anchor.Transparency = 1
-		anchor.Size = Vector3.new(1, 1, 1)
-		anchor.CFrame = MapBuilder.getCFrameForBlock(GameConfig.CYCLE1_TOTAL_BLOCKS)
-		anchor.Parent = Workspace
-		hostPart = anchor
-		tempAnchor = anchor
-	end
+	local pillar = Instance.new("Part")
+	pillar.Name = "BrainrotHolyPillarAnchor"
+	pillar.Anchored = true
+	pillar.CanCollide = false
+	pillar.CanTouch = false
+	pillar.Material = Enum.Material.Neon
+	pillar.Color = Color3.fromRGB(255, 230, 125)
+	pillar.Transparency = 0.28
+	pillar.Size = Vector3.new(12, 120, 12)
+	pillar.CFrame = CFrame.new(pos + Vector3.new(0, 58, 0))
+	pillar.Parent = Workspace
 
-	local att = Instance.new("Attachment")
-	att.Name = "BrainrotHolyPillarAtt"
-	att.Position = Vector3.new(0, 5.5, 0)
-	att.Parent = hostPart
-
-	local emitter = if template and template:IsA("ParticleEmitter")
-		then template:Clone()
-		else buildEmitterFromSpec("Holy-Pillar", (GameConfig.VFX_SPRITESHEETS or {})["Holy-Pillar"] or {})
-	emitter.Enabled = false
-	emitter.Parent = att
-	pcall(function()
-		emitter:Emit(2)
-	end)
+	TweenService:Create(pillar, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(26, 150, 26),
+		Transparency = 1,
+	}):Play()
 
 	local light = Instance.new("PointLight")
 	light.Color = Color3.fromRGB(255, 225, 110)
 	light.Brightness = 6
 	light.Range = 42
-	light.Parent = att
+	light.Parent = pillar
 
-	print("[EffectsManager] VFX Holy-Pillar emitted on 1500-block completion.")
-	Debris:AddItem(att, 2.5)
-	if tempAnchor then
-		Debris:AddItem(tempAnchor, 2.6)
-	end
+	Debris:AddItem(pillar, 1.6)
 end
 
 local function attachBrainrotBillboard(
@@ -549,9 +533,11 @@ local function spawnBrainrotActor(
 ): (Model, BasePart)
 	local modelFolder = brainrot3DFolder or ReplicatedStorage:WaitForChild("Brainrot3D")
 	local modelName = tostring(entry.modelName or "")
-	local template = if modelFolder and modelName ~= "" then findBrainrotTemplate(modelFolder, modelName) else nil
+	local template = if modelFolder and modelName ~= ""
+		then (modelFolder:FindFirstChild(modelName) or findBrainrotTemplate(modelFolder, modelName))
+		else nil
 
-	if template and (template:IsA("Model") or template:IsA("BasePart") or template:IsA("Folder")) then
+	if template then
 		local cloned = template:Clone()
 		local scaledModel, moverRoot, scaledSize = EffectsManager.ScaleBrainrot(cloned, tonumber(entry.targetSize) or 6.0)
 		if scaledModel and moverRoot and scaledSize then
@@ -679,17 +665,17 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 		local stopActorVfx: () -> ()
 
 		if isSabotage then
-			-- Giant Sahur drops in front of the avatar with Anime-Charging-Rush loop
+			-- Giant Sahur drops in front of the avatar with procedural aura VFX
 			local impactCF = CFrame.lookAt(targetPos + root.CFrame.LookVector * 4.5 + Vector3.new(0, 1.5, 0), targetPos)
 			local spawnCF = impactCF + Vector3.new(0, 75, 0)
 			actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
-			stopActorVfx = attachLoopVfx(actorMover, entry.vfxLoop or "Anime-Charging-Rush")
+			stopActorVfx = attachActorAuraVfx(actorMover, entry)
 
 			TweenService:Create(actorMover, TweenInfo.new(duration * 0.88, Enum.EasingStyle.Exponential, Enum.EasingDirection.In), {
 				CFrame = impactCF,
 			}):Play()
 		else
-			-- Radiant Bombardino VIP beam + Brainrot behind player with Anime-Charging-Rush loop
+			-- Radiant Bombardino VIP beam + Brainrot behind player with procedural aura VFX
 			local beam = Instance.new("Part")
 			beam.Name = "BombardinoVipBeam"
 			beam.Anchored = true
@@ -708,7 +694,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 				then MapBuilder.getCFrameForBlock(math.max(0, curBlock - 2.0))
 				else CFrame.lookAt(targetPos - root.CFrame.LookVector * 8 + Vector3.new(0, 2, 0), targetPos)
 			actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
-			stopActorVfx = attachLoopVfx(actorMover, entry.vfxLoop or "Anime-Charging-Rush")
+			stopActorVfx = attachActorAuraVfx(actorMover, entry)
 		end
 
 		task.wait(duration)
@@ -721,12 +707,12 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 			SoundManager.playPunchImpact(root.Position)
 			broadcastEvent:FireAllClients("CameraShake", { intensity = 1.9 })
 
-			-- Unconditional Anime-Heavy-Punch explosion right before Ragdoll for Sahur!
+			-- Procedural impact explosion right before Ragdoll for Sahur!
 			if entry.vfxImpact == "Anime-Heavy-Punch" then
 				EffectsManager.spawnHeavyPunchVfx(root.Position)
 			end
 
-			local stopRootVfx = attachLoopVfx(root, entry.vfxLoop or "Anime-Charging-Rush")
+			local stopRootVfx = attachMovementVfx(root, entry)
 			local function cleanupSabotage()
 				stopActorVfx()
 				stopRootVfx()
@@ -757,7 +743,7 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 		else
 			SoundManager.startDragLoop(root)
 			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.9 })
-			local stopRootVfx = attachLoopVfx(root, entry.vfxLoop or "Anime-Charging-Rush")
+			local stopRootVfx = attachMovementVfx(root, entry)
 
 			local function cleanupDrag()
 				stopActorVfx()
@@ -790,8 +776,6 @@ local function runTimeFreezeEvent(action: { [string]: any }, entry: { [string]: 
 end
 
 function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle: number, stage: number) -> ())?)
-	EffectsManager.ensureVfxTemplates()
-
 	if action.action == "force_cycle" then
 		if onForceCycle then
 			onForceCycle(tonumber(action.targetCycle) or 1, tonumber(action.targetStage) or 1)
@@ -816,7 +800,6 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 	local telemetry = ProtagonistAI.getTelemetry()
 	local stepsDelta = scaleStepsDelta(tonumber(action.blocksDelta) or entry.blocksDelta, entry.alignment)
 	local hpDelta = scaleHpDelta(tonumber(action.hpDelta) or entry.hpDelta)
-	local vfxName = tostring(entry.vfxLoop or "Anime-Dash")
 
 	SoundManager.playGiftSound({
 		modelName = tostring(entry.modelName or entry.brainrotName),
@@ -828,13 +811,13 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 	})
 
 	if entry.alignment == "help" then
-		-- BEM: Spawn static-pose Brainrot behind player, attach loop VFX, and drag up via LinearVelocity!
+		-- BEM: Spawn Brainrot behind player, attach procedural VFX, and push on-rails!
 		local behindCF = if telemetry.cycle == 1
 			then MapBuilder.getCFrameForBlock(math.max(0, telemetry.currentBlock - 2.0))
 			else CFrame.lookAt(root.Position - root.CFrame.LookVector * 8 + Vector3.new(0, 1.2, 0), root.Position)
 		local actorModel, actorMover = spawnBrainrotActor(entry, behindCF, stepsDelta)
-		local stopActorVfx = attachLoopVfx(actorMover, vfxName)
-		local stopRootVfx = attachLoopVfx(root, vfxName)
+		local stopActorVfx = attachActorAuraVfx(actorMover, entry)
+		local stopRootVfx = attachMovementVfx(root, entry)
 
 		spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(55, 240, 145), 14)
 
@@ -886,7 +869,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			else CFrame.lookAt(root.Position + root.CFrame.LookVector * 16 + Vector3.new(0, 1.5, 0), root.Position)
 
 		local actorModel, actorMover = spawnBrainrotActor(entry, spawnCF, stepsDelta)
-		local stopActorVfx = attachLoopVfx(actorMover, vfxName)
+		local stopActorVfx = attachActorAuraVfx(actorMover, entry)
 
 		local impactCF = CFrame.lookAt(root.Position + root.CFrame.LookVector * 2.4 + Vector3.new(0, 0.8, 0), root.Position)
 		local lungeTween = TweenService:Create(actorMover, TweenInfo.new(PHYS.SABOTAGE_LUNGE_DURATION_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
@@ -908,7 +891,7 @@ function EffectsManager.execute(action: { [string]: any }, onForceCycle: ((cycle
 			spawnImpactBurst(root.Position, entry.color or Color3.fromRGB(255, 55, 85), 18)
 			broadcastEvent:FireAllClients("CameraShake", { intensity = 0.85 })
 
-			local stopRootVfx = attachLoopVfx(root, vfxName)
+			local stopRootVfx = attachMovementVfx(root, entry)
 			local function cleanupSabotage()
 				stopActorVfx()
 				stopRootVfx()

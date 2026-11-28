@@ -30,7 +30,6 @@ local EffectsManager = require(ServerScriptService:WaitForChild("EffectsManager"
 local MiddlewareClient = require(ServerScriptService:WaitForChild("MiddlewareClient"))
 
 local mapData = MapBuilder.build()
-EffectsManager.ensureVfxTemplates()
 SkyManager.init()
 SoundManager.init()
 ProtagonistAI.init(mapData)

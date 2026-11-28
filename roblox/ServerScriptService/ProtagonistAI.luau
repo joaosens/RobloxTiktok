@@ -153,9 +153,11 @@ local function teleportRootToCFrame(targetCF: CFrame)
 end
 
 local function computeOnRailsDuration(blockCount: number): number
-	local blocks = math.max(1, math.abs(blockCount))
-	local raw = blocks * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.04)
-	return math.clamp(raw, PHYS.TRANSITION_MIN_DURATION or 1.5, PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0)
+	return math.clamp(
+		math.abs(blockCount) * (PHYS.ON_RAILS_SEC_PER_BLOCK or 0.015),
+		PHYS.ON_RAILS_MIN_DURATION or 1.5,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
+	)
 end
 
 local function updateAnimationState()
@@ -1165,8 +1167,8 @@ function ProtagonistAI.dragBlocks(
 	local totalStages = GameConfig.CYCLE1_STAGES
 	local totalDuration = math.clamp(
 		(options and options.duration) or computeOnRailsDuration(delta),
-		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0
+		PHYS.ON_RAILS_MIN_DURATION or 1.5,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
 	)
 
 	if skipCountdown and isFinishCountdownActive then
@@ -1450,8 +1452,8 @@ function ProtagonistAI.applySabotageImpact(
 	local effectiveDrop = math.max(0, math.abs(blocksDelta))
 	local dropDur = math.clamp(
 		ragdollDuration or computeOnRailsDuration(effectiveDrop),
-		PHYS.TRANSITION_MIN_DURATION or 1.5,
-		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 5.0
+		PHYS.ON_RAILS_MIN_DURATION or 1.5,
+		PHYS.ON_RAILS_MAX_SEGMENT_SEC or 9.0
 	)
 	local scaledImpulse = (impulseSpeed or 80) * (MULT.KNOCKBACK_IMPULSE or 1.0)
 	local initialSpeed = math.clamp(scaledImpulse, 25, 260)
@@ -1571,7 +1573,8 @@ function ProtagonistAI.applySabotageImpact(
 		-- Edge case: already at Block 0 of Stage 1 (Zero-Point Clamp hit!) -> brief tumble stagger at 0
 		local dur = if blockCount <= 0 then 0.85 else math.max(0.35, segDuration)
 		local visualSpeed = math.clamp((math.max(1, blockCount) * GameConfig.BLOCK_STEP_DEPTH) / dur, 42, 160)
-		local spinSpeed = PHYS.RAGDOLL_SPIN_SPEED or 12.0
+		local spinX = PHYS.RAGDOLL_SPIN_SPEED or 14.5
+		local spinZ = PHYS.RAGDOLL_ROLL_Z_SPEED or 9.5
 		local elapsed = 0
 		local segDone = false
 
@@ -1598,9 +1601,10 @@ function ProtagonistAI.applySabotageImpact(
 				railCF = MapBuilder.getCFrameForBlock(idxA):Lerp(MapBuilder.getCFrameForBlock(idxB), frac)
 			end
 
-			local tumbleAngle = elapsed * spinSpeed
-			local bounceY = math.abs(math.sin(tumbleAngle * 0.85)) * 1.15
-			rootPart.CFrame = railCF * CFrame.new(0, bounceY, 0) * CFrame.Angles(-tumbleAngle, 0, math.sin(tumbleAngle * 0.65) * 0.45)
+			local tumbleX = elapsed * spinX
+			local tumbleZ = elapsed * spinZ
+			local bounceY = math.abs(math.sin(tumbleX * 0.5)) * 1.45
+			rootPart.CFrame = railCF * CFrame.new(0, bounceY, 0) * CFrame.Angles(-tumbleX, 0, tumbleZ)
 			rootPart.AssemblyLinearVelocity = -railCF.LookVector * visualSpeed
 
 			local loweredBlock = math.clamp(math.floor(exactBlock + 0.25), 0, blocksPerStage)
