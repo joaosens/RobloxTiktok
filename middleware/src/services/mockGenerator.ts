@@ -1,6 +1,7 @@
 import { ENV } from "../config/env.js";
 import { GIFT_CATALOG } from "../config/gifts.js";
 import type { QueueManager } from "./queueManager.js";
+import { buildBrainrotTtsText } from "./ttsManager.js";
 
 const MOCK_USERNAMES = [
   "LucasBR",
@@ -34,7 +35,7 @@ export function startMockGenerator(queueManager: QueueManager): () => void {
     const fakeUser =
       MOCK_USERNAMES[Math.floor(Math.random() * MOCK_USERNAMES.length)];
     const gift = GIFT_CATALOG[Math.floor(Math.random() * GIFT_CATALOG.length)];
-    const phrase = `O usuário ${fakeUser} enviou ${gift.label}`;
+    const { ttsText: phrase } = buildBrainrotTtsText(fakeUser, gift.id);
 
     const event = ENV.ENABLE_MOCK_TTS
       ? {

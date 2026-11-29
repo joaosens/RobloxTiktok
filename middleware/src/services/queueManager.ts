@@ -8,7 +8,7 @@ import type {
 } from "../types.js";
 import { resolveGift } from "../config/gifts.js";
 import { LeaderboardService } from "./leaderboard.js";
-import { buildSafeTtsText, synthesizeTts } from "./ttsManager.js";
+import { buildBrainrotTtsText, synthesizeTts } from "./ttsManager.js";
 
 type BroadcastFn = (message: OverlayWsMessage) => void;
 
@@ -219,9 +219,9 @@ export class QueueManager {
     const count = Math.max(1, Math.floor(event.count ?? 1));
     const gift = resolveGift(event.gift, event.diamondCost, event.alignmentOverride);
     const totalCoins = gift.diamondCost * count;
-    const { safeUsername, ttsText } = buildSafeTtsText(
-      gift.ttsTemplate,
-      event.displayName || event.user
+    const { safeUsername, ttsText } = buildBrainrotTtsText(
+      event.displayName || event.user,
+      gift.id
     );
 
     const stepMult =

@@ -8,7 +8,8 @@ body,
   width: 100%;
   height: 100%;
   background: transparent;
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background-color: transparent !important;
+  font-family: "Inter", "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", system-ui, -apple-system, sans-serif;
   overflow-x: hidden;
 }
 

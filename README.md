@@ -18,16 +18,20 @@ flowchart LR
 1. **Layer A — Middleware ([middleware/](file:///C:/Sens/Projects/RobloxTiktok/middleware)) — Node.js + TypeScript + Express + WebSocket**
    - Conecta ao chat da live via `tiktok-live-connector` com reconexão automática (*Exponential Backoff + Jitter* configurável no `.env`).
    - **Fila Ponderada (`queueManager.ts`):** presentes baratos (`tier: "cheap"`) entram imediatamente no stream; presentes VIP (`tier: "expensive"`) disparam fila VIP serializada no overlay sem atropelar o **Time Freeze de 2s**.
-   - **Edge TTS (`ttsManager.ts`):** sanitiza nomes de usuário, filtra palavrões PT-BR/EN e gera MP3 em worker serializado com fallback automático para Web Speech API.
+   - **Edge TTS (`ttsManager.ts`):** sanitiza nomes de usuário (máx. 15 chars), filtra palavrões PT-BR/EN e gera MP3 em worker serializado com fallback automático para Web Speech API. **Regra de Leitura:** o TTS lê exclusivamente o **nome completo do Brainrot** (`"[NomeDoUsuario] enviou [NomeCompletoDoBrainrot]!"`), nunca o nome do presente do TikTok:
+     - **BEM:** `heart_me` → `brr brr patapim` | `finger_heart` → `Trippi_Troppi` | `ice_cream` → `tralalero tralala` | `doughnut` → `chimpanzini bananini` | `universe`/`lion` → `bombardino crocodilo`
+     - **MAL:** `rose` → `garamararam` | `gg` → `boneca ambalabu` | `corgi` → `lirili larila` | `money_gun` → `bombombini guzini` | `galaxy` → `tung tung sahur`
+   - **Mock Generator (`mockGenerator.ts`):** modo "Teste Parasita" controlado por `ENABLE_MOCK_TEST` e `ENABLE_MOCK_TTS` no `.env` para injetar presentes aleatórios e falas TTS sem live ativa.
    - Serve estaticamente `assets/` em `http://localhost:3001/assets/*`.
 
 2. **Layer B — Jogo Roblox ([roblox/](file:///C:/Sens/Projects/RobloxTiktok/roblox)) — Luau**
-   - **Ciclo 1 (Caminho aos Céus — 7.500 blocos):** 5 estágios de céu (`Dia` → `Tarde` → `Noite Escura` → `Galáxia` → `Céu Dourado`) × 1.500 blocos por caminho. No bloco `1500`, o jogador congela por **12 segundos**; se os sabotadores causarem recuo antes de zerar, a contagem quebra. Ao completar 1.500 blocos, dispara o VFX divino `Holy-Pillar` e o áudio `Respect-GTA`.
-   - **Física Real & Câmera:** presentes do **BEM** usam `LinearVelocity + AlignOrientation + TweenService` para arrastar rampa acima; presentes do **MAL** ativam `PlatformStand = true` + `VectorForce` para rolar fisicamente ladeira abaixo apagando os LEDs Rainbow em tempo real. A câmera usa ângulo frontal-diagonal (*over-the-shoulder invertido*) com FOV dinâmico baseado na velocidade.
-   - **Ciclo 2 (Boss Rush — 15 min / 900s):** arena suspensa com mecânica *1% HP Clutch* (5s). Vitória do Chat ou da IA reinicia o Ciclo 1.
+   - **Ciclo 1 (Caminho aos Céus — Loop Infinito):** 3 estágios de céu (`Dia` → `Tarde` → `Noite Neon`) × 1.500 blocos por caminho. Ao concluir a Fase 3, o protagonista celebra (`Holy-Pillar`, `Fatality` + `PowerUp`) e reinicia continuamente para o Bloco 0 da Fase 1.
+   - **Fila Estrita, Solda Mágica & Física Real:** `EffectsManager.luau` serializa presentes em fila FIFO estrita, clona os modelos pré-escalados de `ReplicatedStorage.Brainrots3D` com `WeldConstraint` na `PrimaryPart` e aplica movimentação On-Rails + `PlatformStand` no capotamento. Volumes de grupos/sons são sincronizados dinamicamente via `.env` (`VOL_MEMES`, `VOL_AMBIENT`, `VOL_SFX`, `VOL_*`).
 
 3. **Layer C — Camada de Vídeo OBS ([overlay/](file:///C:/Sens/Projects/RobloxTiktok/overlay)) — React + Vite + Tailwind**
-   - Fundo transparente nativo (`/?chroma=1` para Chroma Key `#00FF00`, `/?preview=1` para frame 9:16), Leaderboard ao vivo, barra de status, feed de presentes, takeover VIP de 2s, Audio Ducking (`0.15` no TTS durante memes) e console `/admin`.
+   - **Overlay Limpo 9:16 Transparente & HUD por Imagem (`.env`):** os antigos componentes HTML/CSS do topo ("TOP SABOTADOR" / "TOP AJUDANTE" e barras de status) foram removidos para deixar a tela livre e com fundo estritamente transparente (`bg-transparent`, `/?chroma=1` para Chroma Key `#00FF00`, `/?preview=1` para frame 9:16). Quando `VITE_HUD_IMAGE_URL` está configurada no `.env`, o overlay exibe apenas a imagem estática do HUD no topo centralizado (`top-[12%]`, abaixo da safe-zone do perfil do TikTok).
+   - **Suporte a Emojis em VPS Ubuntu (Linux):** `overlay/index.html` e `overlay/src/index.css` carregam a fonte **Noto Color Emoji** via Google Fonts com pilha de fallback (`"Inter", "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif`) para evitar blocos não reconhecidos (*tofu boxes*) em navegadores headless/OBS rodando em servidores Ubuntu sem fontes de emoji nativas.
+   - Mantém reprodução de áudio/TTS com *Audio Ducking* (`0.15` durante memes) e painel administrativo em `/admin`.
 
 ---
 
@@ -80,6 +84,7 @@ Copie [`.env.example`](file:///C:/Sens/Projects/RobloxTiktok/.env.example) para 
 | **Overlay** | `OVERLAY_PORT` | `5173` | Porta do Vite Dev/Preview do Overlay React |
 | **Overlay** | `VITE_API_URL` | `http://localhost:3001` | URL HTTP usada pelo React/AdminPanel |
 | **Overlay** | `VITE_WS_URL` | `ws://localhost:3001/ws` | URL WebSocket usada pelo `useMiddlewareSocket.ts` |
+| **Overlay** | `VITE_HUD_IMAGE_URL` | `""` | URL/caminho da imagem estática do HUD (exibida em `top-[12%]`; vazio = oculto) |
 | **TikTok** | `TIKTOK_USERNAME` | `""` | `@username` para auto-conectar no boot (opcional) |
 | **TikTok** | `TIKTOK_RECONNECT_BASE_DELAY_MS` | `2000` | Backoff base da reconexão após queda do socket |
 | **TikTok** | `TIKTOK_RECONNECT_MAX_DELAY_MS` | `60000` | Teto máximo de espera entre reconexões |
@@ -98,6 +103,10 @@ Copie [`.env.example`](file:///C:/Sens/Projects/RobloxTiktok/.env.example) para 
 | **TTS** | `TTS_TIMEOUT_MS` | `3000` | Timeout máximo de síntese por mensagem |
 | **TTS** | `TTS_MAX_QUEUE_SIZE` | `15` | Backlog máximo de jobs TTS na fila serial |
 | **TTS** | `TTS_MAX_USERNAME_LEN` | `15` | Limite de caracteres no nome sanitizado |
+| **Volumes Roblox** | `VOL_MEMES` / `VOL_AMBIENT` / `VOL_SFX` | `1.0` / `0.5` / `0.8` | Volumes por grupo injetados no `/api/roblox/poll` (`VOL_<SOM>` para override individual, ex: `VOL_FATALITY=1.2`) |
+| **Mock / Debug** | `ENABLE_MOCK_TEST` | `false` | Ativa o gerador automático de presentes falsos (`mockGenerator.ts`) |
+| **Mock / Debug** | `ENABLE_MOCK_TTS` | `false` | Gera áudio Edge TTS no mock (`"[Nome] enviou [Brainrot]!"`); `false` envia sem gerar MP3 |
+| **Mock / Debug** | `MOCK_TEST_INTERVAL_MS` | `5000` | Intervalo em ms entre injeções do mock generator |
 | **MCP VFX** | `API_KEY_PARTICLEFX` | `""` | Chave Bearer do MCP ParticleFX Studio (`.mcp.json` é ignorado no Git) |
 
 ---

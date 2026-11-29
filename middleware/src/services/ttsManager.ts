@@ -63,6 +63,73 @@ export function filterProfanity(text: string): string {
   return result;
 }
 
+export const BRAINROT_TTS_NAMES: Record<string, string> = {
+  // BEM
+  heart_me: "brr brr patapim",
+  heart: "brr brr patapim",
+  coracao: "brr brr patapim",
+  patapim: "brr brr patapim",
+  finger_heart: "Trippi_Troppi",
+  trippi_troppi: "Trippi_Troppi",
+  ice_cream: "tralalero tralala",
+  ice_cream_cone: "tralalero tralala",
+  sorvete: "tralalero tralala",
+  tralalero: "tralalero tralala",
+  doughnut: "chimpanzini bananini",
+  donut: "chimpanzini bananini",
+  rosquinha: "chimpanzini bananini",
+  chimpanzini: "chimpanzini bananini",
+  universe: "bombardino crocodilo",
+  tiktok_universe: "bombardino crocodilo",
+  universo: "bombardino crocodilo",
+  lion: "bombardino crocodilo",
+  leao: "bombardino crocodilo",
+  bombardino: "bombardino crocodilo",
+
+  // MAL
+  rose: "garamararam",
+  rosa: "garamararam",
+  ramar: "garamararam",
+  gg: "boneca ambalabu",
+  good_game: "boneca ambalabu",
+  boneca: "boneca ambalabu",
+  corgi: "lirili larila",
+  lirili: "lirili larila",
+  money_gun: "bombombini guzini",
+  bombombini: "bombombini guzini",
+  galaxy: "tung tung sahur",
+  galaxia: "tung tung sahur",
+  sahur: "tung tung sahur",
+};
+
+export function resolveBrainrotTtsName(giftIdOrName: string): string {
+  const normalized = giftIdOrName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  return BRAINROT_TTS_NAMES[normalized] ?? "um brainrot";
+}
+
+export function buildBrainrotTtsText(
+  rawUsername: string,
+  giftIdOrName: string
+): {
+  safeUsername: string;
+  brainrotName: string;
+  ttsText: string;
+} {
+  const safeUsername = filterProfanity(sanitizeUsername(rawUsername));
+  const brainrotName = resolveBrainrotTtsName(giftIdOrName);
+  const rawSentence = `${safeUsername} enviou ${brainrotName}!`;
+  return {
+    safeUsername,
+    brainrotName,
+    ttsText: filterProfanity(rawSentence),
+  };
+}
+
 export function buildSafeTtsText(template: string, rawUsername: string): {
   safeUsername: string;
   ttsText: string;
